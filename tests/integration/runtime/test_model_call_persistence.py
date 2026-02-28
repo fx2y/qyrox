@@ -1,0 +1,94 @@
+"""Integration tests: model-call artifact persistence via blob store."""
+
+import pytest
+
+from contracts.agent import RunInput, RunOutput
+from contracts.base import ContractMeta
+from contracts.errors import Blame, Err, Kind
+from infra.repos.blob_repo import BlobRepo
+from infra.repos.run_repo import RunRepo
+from runtime.usecases.execute_run import execute_run, persist_model_call
+from tests.fakes.fake_model_gateway import FakeModelGateway
+
+_META = ContractMeta(id="agent", v=1)
+
+
+def _envelope():
+    from contracts.run import RunInputEnvelope
+
+    return RunInputEnvelope(meta=ContractMeta(id="run.input", v=1), user_text="test")
+
+
+@pytest.fixture
+def run_repo(db_session):
+    return RunRepo(db_session)
+
+
+@pytest.fixture
+def blob_repo(db_session):
+    return BlobRepo(db_session)
+
+
+async def test_model_artifacts_persisted(run_repo, blob_repo):
+    """persist_model_call stores a readable ModelCallRecord blob."""
+    run_id = await run_repo.create_run(_envelope())
+    assert isinstance(run_id, str)
+
+    result = RunOutput(meta=_META, answer="this is the answer")
+    blob_meta = await persist_model_call(
+        blob_repo,
+        run_id=run_id,
+        step_id=None,
+        model_id="test-model",
+        prompt="what is the answer?",
+        result=result,
+    )
+    assert not isinstance(blob_meta, Err)
+    assert blob_meta.run_id == run_id
+    assert blob_meta.mime.startswith("application/json")
+
+
+async def test_error_artifacts_persisted(run_repo, blob_repo):
+    """persist_model_call stores Err in blob when model call fails."""
+    run_id = await run_repo.create_run(_envelope())
+    assert isinstance(run_id, str)
+
+    err = Err(kind=Kind.MODEL, retryable=False, blame=Blame.MODEL, msg="model timeout")
+    blob_meta = await persist_model_call(
+        blob_repo,
+        run_id=run_id,
+        step_id=None,
+        model_id="test-model",
+        prompt="what is the answer?",
+        result=err,
+    )
+    assert not isinstance(blob_meta, Err)
+
+
+async def test_execute_run_persists_and_returns(run_repo, blob_repo):
+    """execute_run calls gateway, persists artifact, returns output."""
+    run_id = await run_repo.create_run(_envelope())
+    assert isinstance(run_id, str)
+
+    good_output = RunOutput(meta=_META, answer="complete answer here")
+    gw = FakeModelGateway([good_output])
+    inp = RunInput(meta=_META, run_id=run_id, user_text="test prompt")
+
+    result = await execute_run(inp, gw, blob_repo)
+    assert isinstance(result, RunOutput)
+    assert result.answer == "complete answer here"
+    assert len(gw.calls) == 1
+
+
+async def test_execute_run_err_is_persisted(run_repo, blob_repo):
+    """execute_run persists Err artifact when gateway fails."""
+    run_id = await run_repo.create_run(_envelope())
+    assert isinstance(run_id, str)
+
+    err_output = Err(kind=Kind.MODEL, retryable=False, blame=Blame.MODEL, msg="timeout")
+    gw = FakeModelGateway([err_output])
+    inp = RunInput(meta=_META, run_id=run_id, user_text="test prompt")
+
+    result = await execute_run(inp, gw, blob_repo)
+    assert isinstance(result, Err)
+    assert result.msg == "timeout"

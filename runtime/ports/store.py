@@ -33,5 +33,5 @@ class BlobStore(Protocol):
 
 class EventStore(Protocol):
     async def fetch_events_after(
-        self, run_id: str, after_ts: float
+        self, run_id: str, after_seq: int
     ) -> list[EventEnvelope] | Err: ...
