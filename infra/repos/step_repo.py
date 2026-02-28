@@ -1,6 +1,6 @@
 """StepRepo: append-only step operations for C2 schema. No update_step."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,7 +27,7 @@ class StepRepo:
     ) -> None | Err:
         """Append a completed step row. step_idx must be pre-calculated via next_step_idx."""
         try:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             self._s.add(
                 StepRow(
                     run_id=run_id,

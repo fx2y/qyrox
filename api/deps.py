@@ -19,6 +19,7 @@ from infra.repos.io_freeze_repo import IoFreezeRepo
 from infra.repos.run_repo import RunRepo
 from infra.repos.step_repo import StepRepo
 from infra.settings import get_settings
+from runtime.ports.durable import DurableRunner
 
 
 @lru_cache
@@ -34,6 +35,23 @@ def get_model_gateway() -> PydanticAIModelGateway:
     except ModelGatewayConfigError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return PydanticAIModelGateway(model_id=settings.model_id)
+
+
+@lru_cache
+def get_durable_runner() -> DurableRunner:
+    """Singleton durable runner; constructed once from settings."""
+    from infra.dbos.runtime import InfraDurableRunner
+
+    settings = get_settings()
+    try:
+        ensure_model_gateway_config(
+            model_id=settings.model_id,
+            openai_api_key=settings.openai_api_key,
+            deepseek_api_key=settings.deepseek_api_key,
+        )
+    except ModelGatewayConfigError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return InfraDurableRunner(model_id=settings.model_id)
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:

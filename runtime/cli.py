@@ -1,12 +1,14 @@
-"""runtime.cli: minimal operator CLI for run/tail/replay.
+"""runtime.cli: operator CLI for run/tail/get/replay/fork.
 
 Usage:
-    python -m runtime.cli run  --url <base_url> --text <user_text>
-    python -m runtime.cli tail --url <base_url> --run-id <run_id>
-    python -m runtime.cli replay --fixture <jsonl_path>
+    python -m runtime.cli run     --url <base_url> --text <user_text>
+    python -m runtime.cli tail    --url <base_url> --run-id <run_id>
+    python -m runtime.cli get     --url <base_url> --run-id <run_id>
+    python -m runtime.cli replay  --url <base_url> --run-id <run_id> [--from-step N]
+    python -m runtime.cli fork    --url <base_url> --source-run-id <id> --from-step N [--new-run-id <id>]
 
 All commands emit JSONL to stdout (one JSON object per line).
-No new execution path: run delegates to POST /runs then tails the SSE route.
+Operator errors go to stderr; never print request tracebacks.
 """
 
 from __future__ import annotations
@@ -14,7 +16,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from pathlib import Path
 
 
 def _print_http_error(action: str, exc) -> int:
@@ -45,7 +46,11 @@ def cmd_run(base_url: str, user_text: str) -> int:
     except httpx.RequestError as exc:
         return _print_transport_error("POST /runs", exc)
     body = resp.json()
-    return cmd_tail(url, body["id"])
+    run_id = body.get("run_id") or body.get("id")  # run_id is canonical; "id" is legacy
+    if not run_id:
+        print("error: POST /runs response missing run_id", file=sys.stderr)
+        return 1
+    return cmd_tail(url, run_id)
 
 
 def cmd_tail(base_url: str, run_id: str) -> int:
@@ -68,21 +73,63 @@ def cmd_tail(base_url: str, run_id: str) -> int:
     return 0
 
 
-def cmd_replay(fixture_path: str) -> int:
-    """Load JSONL fixture and re-emit each event; verify event ordering is stable."""
-    p = Path(fixture_path)
-    if not p.exists():
-        print(f"error: fixture not found: {fixture_path}", file=sys.stderr)
-        return 1
+def cmd_get(base_url: str, run_id: str) -> int:
+    """GET /admin/runs/{run_id} and print run state as JSON."""
+    import httpx
 
-    events = [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
-    seqs = [e.get("seq") for e in events if "seq" in e]
-    if seqs != sorted(seqs):
-        print("error: fixture has non-monotonic seqs", file=sys.stderr)
-        return 1
+    url = base_url.rstrip("/")
+    try:
+        resp = httpx.get(f"{url}/admin/runs/{run_id}", timeout=30)
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        return _print_http_error(f"GET /admin/runs/{run_id}", exc)
+    except httpx.RequestError as exc:
+        return _print_transport_error(f"GET /admin/runs/{run_id}", exc)
+    print(json.dumps(resp.json()))
+    return 0
 
-    for ev in events:
-        print(json.dumps(ev))
+
+def cmd_replay(base_url: str, run_id: str, from_step: int = 0) -> int:
+    """POST /admin/runs/{run_id}/replay and emit result as JSONL."""
+    import httpx
+
+    url = base_url.rstrip("/")
+    try:
+        resp = httpx.post(
+            f"{url}/admin/runs/{run_id}/replay",
+            json={"run_id": run_id, "from_step_idx": from_step},
+            timeout=120,
+        )
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        return _print_http_error(f"POST /admin/runs/{run_id}/replay", exc)
+    except httpx.RequestError as exc:
+        return _print_transport_error(f"POST /admin/runs/{run_id}/replay", exc)
+    print(json.dumps(resp.json()))
+    return 0
+
+
+def cmd_fork(
+    base_url: str,
+    source_run_id: str,
+    from_step: int,
+    new_run_id: str | None = None,
+) -> int:
+    """POST /admin/runs/fork and emit result as JSONL."""
+    import httpx
+
+    url = base_url.rstrip("/")
+    body: dict = {"source_run_id": source_run_id, "from_step_idx": from_step}
+    if new_run_id:
+        body["new_run_id"] = new_run_id
+    try:
+        resp = httpx.post(f"{url}/admin/runs/fork", json=body, timeout=120)
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        return _print_http_error("POST /admin/runs/fork", exc)
+    except httpx.RequestError as exc:
+        return _print_transport_error("POST /admin/runs/fork", exc)
+    print(json.dumps(resp.json()))
     return 0
 
 
@@ -90,7 +137,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="runtime.cli", description="Agent runtime CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_run = sub.add_parser("run", help="POST /runs and print result JSON")
+    p_run = sub.add_parser("run", help="POST /runs and tail SSE events as JSONL")
     p_run.add_argument("--url", default="http://localhost:8000", help="API base URL")
     p_run.add_argument("--text", required=True, help="User text to send")
 
@@ -98,8 +145,20 @@ def main(argv: list[str] | None = None) -> None:
     p_tail.add_argument("--url", default="http://localhost:8000", help="API base URL")
     p_tail.add_argument("--run-id", required=True, help="Run ID to tail")
 
-    p_replay = sub.add_parser("replay", help="Replay JSONL fixture to stdout")
-    p_replay.add_argument("--fixture", required=True, help="Path to .jsonl fixture")
+    p_get = sub.add_parser("get", help="Get run state (live-state lookup)")
+    p_get.add_argument("--url", default="http://localhost:8000", help="API base URL")
+    p_get.add_argument("--run-id", required=True, help="Run ID")
+
+    p_replay = sub.add_parser("replay", help="Replay run from step N (live I/O)")
+    p_replay.add_argument("--url", default="http://localhost:8000", help="API base URL")
+    p_replay.add_argument("--run-id", required=True, help="Run ID to replay")
+    p_replay.add_argument("--from-step", type=int, default=0, help="Step index to restart from")
+
+    p_fork = sub.add_parser("fork", help="Fork run from step N into new run")
+    p_fork.add_argument("--url", default="http://localhost:8000", help="API base URL")
+    p_fork.add_argument("--source-run-id", required=True, help="Source run ID")
+    p_fork.add_argument("--from-step", type=int, required=True, help="Step index to fork from")
+    p_fork.add_argument("--new-run-id", default=None, help="New run ID (auto-generated if omitted)")
 
     args = parser.parse_args(argv)
 
@@ -107,8 +166,12 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(cmd_run(args.url, args.text))
     elif args.cmd == "tail":
         sys.exit(cmd_tail(args.url, args.run_id))
+    elif args.cmd == "get":
+        sys.exit(cmd_get(args.url, args.run_id))
     elif args.cmd == "replay":
-        sys.exit(cmd_replay(args.fixture))
+        sys.exit(cmd_replay(args.url, args.run_id, args.from_step))
+    elif args.cmd == "fork":
+        sys.exit(cmd_fork(args.url, args.source_run_id, args.from_step, args.new_run_id))
 
 
 if __name__ == "__main__":

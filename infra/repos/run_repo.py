@@ -1,11 +1,10 @@
 """RunRepo: create/get/set_status for C2 run rows. Returns contracts, never ORM."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from contracts.base import StoredEnvelope
 from contracts.codec import pack_contract, pack_stored
 from contracts.errors import Blame, Err, Kind
 from contracts.run import RUN_SPEC_ID, RUN_SPEC_V, RunSpec, RunStatus, RunView
@@ -24,7 +23,7 @@ class RunRepo:
                 RunRow(
                     run_id=run_id,
                     status=RunStatus.PENDING,
-                    created_at=datetime.now(timezone.utc),
+                    created_at=datetime.now(UTC),
                     input=envelope,
                 )
             )

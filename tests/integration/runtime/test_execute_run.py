@@ -5,7 +5,7 @@ import uuid
 import pytest
 
 from contracts.agent import RunInput, RunOutput
-from contracts.base import ContractMeta, StoredEnvelope
+from contracts.base import ContractMeta
 from contracts.errors import Blame, Err, Kind
 from contracts.run import RunSpec, RunStatus
 from contracts.step import StepKind
@@ -154,6 +154,7 @@ async def test_events_appended(run_repo, step_repo, event_repo, artifact_repo):
 async def test_model_audit_artifact_created(run_repo, step_repo, event_repo, artifact_repo, db_session):
     """Model call artifact created in artifact table."""
     from sqlalchemy import select
+
     from infra.db.models import ArtifactRow
 
     run_id = _rid()

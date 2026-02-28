@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from contracts.api import StepListView, StepView
+from contracts.api import StepView
 from contracts.base import StoredEnvelope
 from contracts.errors import Err
 from contracts.events import EventEnvelope

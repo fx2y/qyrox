@@ -20,7 +20,7 @@ class TestDbosPreflightOrder:
         s = Settings(dbos_system_database_url="")
         try:
             build_dbos_config(s)
-            assert False, "Should have raised"
+            raise AssertionError("Should have raised")
         except DBOSConfigError:
             pass
 
@@ -28,6 +28,6 @@ class TestDbosPreflightOrder:
         s = Settings(dbos_system_database_url="postgresql+asyncpg://u:p@host/sys")
         try:
             build_dbos_config(s)
-            assert False, "Should have raised"
+            raise AssertionError("Should have raised")
         except DBOSConfigError:
             pass

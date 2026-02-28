@@ -2,27 +2,20 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.deps import (
-    get_artifact_store,
-    get_event_store,
-    get_model_gateway,
+    get_durable_runner,
     get_run_store,
-    get_step_store,
 )
 from contracts.agent import AGENT_CONTRACT_ID, RUN_INPUT_V, RunInput
 from contracts.api import RunCreateBody
 from contracts.base import ContractMeta
 from contracts.errors import Err, Kind
 from contracts.run import RunCreateResponse, RunSpec, RunStatus, RunView
-from infra.model.pydantic_ai_gateway import PydanticAIModelGateway
-from infra.repos.artifact_repo import ArtifactRepo
-from infra.repos.event_repo import EventRepo
 from infra.repos.run_repo import RunRepo
-from infra.repos.step_repo import StepRepo
+from runtime.ports.durable import DurableRunner
 from runtime.usecases import get_run as uc_get_run
-from runtime.usecases.execute_run import execute_run
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -32,34 +25,32 @@ _AGENT_META = ContractMeta(id=AGENT_CONTRACT_ID, v=RUN_INPUT_V)
 @router.post("", response_model=RunCreateResponse, status_code=201)
 async def post_runs(
     body: RunCreateBody,
-    run_store: RunRepo = Depends(get_run_store),
-    step_store: StepRepo = Depends(get_step_store),
-    event_store: EventRepo = Depends(get_event_store),
-    artifact_store: ArtifactRepo = Depends(get_artifact_store),
-    model_gw: PydanticAIModelGateway = Depends(get_model_gateway),
+    request: Request,
+    durable_runner: DurableRunner = Depends(get_durable_runner),
 ) -> RunCreateResponse:
     run_id = body.run_id or str(uuid.uuid4())
     spec = RunSpec(user_text=body.user_text)
-    create_err = await run_store.create_run(run_id, spec)
-    if isinstance(create_err, Err):
-        raise HTTPException(status_code=500, detail=create_err.msg)
 
+    # Phase 1: Create run row in a committed transaction so the workflow step can see it.
+    async with request.app.state.session_factory() as session, session.begin():
+        repo = RunRepo(session)
+        create_err = await repo.create_run(run_id, spec)
+        if isinstance(create_err, Err):
+            raise HTTPException(status_code=500, detail=create_err.msg)
+
+    # Phase 2: Run durable workflow (run row committed; visible to workflow sessions).
     inp = RunInput(meta=_AGENT_META, run_id=run_id, user_text=body.user_text)
+    result = await durable_runner.submit(run_id, inp)
 
-    result = await execute_run(
-        run_id,
-        inp,
-        model_gw=model_gw,
-        run_store=run_store,
-        step_store=step_store,
-        event_store=event_store,
-        artifact_store=artifact_store,
-    )
-
+    final_status = RunStatus.DONE if not isinstance(result, Err) else RunStatus.ERR
     if isinstance(result, Err) and result.kind == Kind.DB:
         raise HTTPException(status_code=500, detail=result.msg)
 
-    final_status = RunStatus.DONE if not isinstance(result, Err) else RunStatus.ERR
+    # Phase 3: Ensure final status persisted (idempotent; workflow may have set it already).
+    async with request.app.state.session_factory() as session, session.begin():
+        repo = RunRepo(session)
+        await repo.set_run_status(run_id, final_status)
+
     return RunCreateResponse(run_id=run_id, status=final_status)
 
 

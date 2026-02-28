@@ -8,7 +8,6 @@ run.status transitions: PENDING → RUNNING → DONE | ERR.
 
 from __future__ import annotations
 
-import json
 import time
 import uuid
 
@@ -16,12 +15,10 @@ from contracts.agent import RunInput, RunOutput
 from contracts.base import StoredEnvelope
 from contracts.codec import pack_contract, pack_stored
 from contracts.errors import Err
-from contracts.events import EVENT_SCHEMA_ID, EVENT_SCHEMA_V, EventEnvelope
+from contracts.events import EventEnvelope
 from contracts.model_call import MODEL_CALL_ID, MODEL_CALL_V, ModelCallRecord
 from contracts.run import RunStatus
 from contracts.step import (
-    IO_FREEZE_ID,
-    IO_FREEZE_V,
     STEP_SPEC_ID,
     STEP_SPEC_V,
     StepKind,
@@ -94,8 +91,6 @@ async def _store_model_audit(
         err=result if isinstance(result, Err) else None,
     )
     meta = pack_stored(MODEL_CALL_ID, MODEL_CALL_V, record)
-    data = json.dumps(pack_contract(meta)).encode()
-    # blob_uri is "inline:<sha256-ish>" for local storage; C2D+ moves to real blob
     blob_uri = f"inline:{uuid.uuid4().hex}"
     return await artifact_store.append_artifact(run_id, blob_uri, meta)
 

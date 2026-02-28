@@ -1,0 +1,345 @@
+"""DBOS step adapters: every side-effectful operation in one @DBOS.step function.
+
+Steps accept only serializable primitives; create their own sessions via _ctx.
+Return values are primitive dicts (JSON-safe) for DBOS checkpointing.
+
+Idempotency: DB inserts use ON CONFLICT DO NOTHING (step_idx/seq are unique PKs).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+
+from dbos import DBOS
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from contracts.agent import RunOutput
+from contracts.base import StoredEnvelope
+from contracts.codec import pack_contract, pack_stored, parse_contract
+from contracts.errors import Blame, Err, Kind
+from contracts.events import EventEnvelope
+from contracts.model_call import MODEL_CALL_ID, MODEL_CALL_V, ModelCallRecord
+from contracts.run import RunStatus
+from contracts.step import (
+    IO_FREEZE_ID,
+    IO_FREEZE_V,
+    STEP_SPEC_ID,
+    STEP_SPEC_V,
+    StepKind,
+    StepOutput,
+    StepSpec,
+)
+from contracts.tool_call import TOOL_CALL_ID, TOOL_CALL_V, ToolCallRecord
+from infra.db.models import ArtifactRow, EventRow, IoFreezeRow, RunRow, StepRow
+from infra.dbos import _ctx
+from runtime.execution.freeze import call_key as _call_key
+
+# ─── helpers ──────────────────────────────────────────────────────────────────
+
+def _ts() -> float:
+    return time.time()
+
+
+def _pack_step_input(kind: StepKind, data: dict) -> dict:
+    return pack_contract(pack_stored(STEP_SPEC_ID, STEP_SPEC_V, StepSpec(kind=kind, data=data)))
+
+
+def _pack_step_output(data: dict, err: Err | None = None) -> dict:
+    return pack_contract(
+        pack_stored(STEP_SPEC_ID, STEP_SPEC_V, StepOutput(data=data, err=err))
+    )
+
+
+async def _next_seq(session, run_id: str) -> int:
+    result = await session.execute(
+        select(func.max(EventRow.seq)).where(EventRow.run_id == run_id)
+    )
+    max_seq = result.scalar_one_or_none()
+    return 0 if max_seq is None else max_seq + 1
+
+
+async def _append_event_row(session, run_id: str, ev_type: str, payload: dict) -> int:
+    seq = await _next_seq(session, run_id)
+    ev = EventEnvelope(seq=seq, type=ev_type, ts=_ts(), run_id=run_id, payload=payload)
+    stmt = (
+        pg_insert(EventRow)
+        .values(run_id=run_id, seq=seq, ev=pack_contract(ev))
+        .on_conflict_do_nothing()
+    )
+    await session.execute(stmt)
+    return seq
+
+
+# ─── run lifecycle steps ───────────────────────────────────────────────────────
+
+@DBOS.step()
+async def step_set_run_running(run_id: str) -> None:
+    """Mark run RUNNING + append run.started event. Idempotent via ON CONFLICT DO NOTHING."""
+    async with _ctx.session_ctx() as s:
+        await s.execute(
+            update(RunRow)
+            .where(RunRow.run_id == run_id)
+            .values(status=RunStatus.RUNNING)
+        )
+        await _append_event_row(s, run_id, "run.started", {"status": "RUNNING"})
+
+
+@DBOS.step()
+async def step_set_run_terminal(run_id: str, status: str, ev_type: str) -> None:
+    """Set terminal run status + append terminal event. Idempotent via ON CONFLICT DO NOTHING."""
+    async with _ctx.session_ctx() as s:
+        await s.execute(
+            update(RunRow)
+            .where(RunRow.run_id == run_id)
+            .values(status=status)
+        )
+        await _append_event_row(s, run_id, ev_type, {"status": status})
+
+
+# ─── step ledger steps ─────────────────────────────────────────────────────────
+
+@DBOS.step()
+async def step_record_normalize(run_id: str, step_idx: int, user_text: str) -> str:
+    """Record normalize step row; returns normalized user_text (identity for now)."""
+    async with _ctx.session_ctx() as s:
+        in_dict = _pack_step_input(StepKind.NORMALIZE, {"user_text": user_text})
+        out_dict = _pack_step_output({"user_text": user_text})
+        stmt = (
+            pg_insert(StepRow)
+            .values(
+                run_id=run_id,
+                step_idx=step_idx,
+                kind=StepKind.NORMALIZE,
+                input=in_dict,
+                output=out_dict,
+            )
+            .on_conflict_do_nothing()
+        )
+        await s.execute(stmt)
+        await _append_event_row(
+            s, run_id, "step.done", {"step_idx": step_idx, "kind": "normalize"}
+        )
+    return user_text
+
+
+@DBOS.step()
+async def step_record_finalize(run_id: str, step_idx: int, result_json: str) -> None:
+    """Record finalize step row. result_json is the serialized RunOutput|Err dict."""
+    result_dict: dict = json.loads(result_json)
+    is_err = "kind" in result_dict and "msg" in result_dict
+    async with _ctx.session_ctx() as s:
+        in_dict = _pack_step_input(StepKind.FINALIZE, {})
+        out_dict = _pack_step_output(
+            {} if is_err else result_dict,
+            parse_contract(Err, result_dict) if is_err else None,
+        )
+        stmt = (
+            pg_insert(StepRow)
+            .values(
+                run_id=run_id,
+                step_idx=step_idx,
+                kind=StepKind.FINALIZE,
+                input=in_dict,
+                output=out_dict,
+            )
+            .on_conflict_do_nothing()
+        )
+        await s.execute(stmt)
+        await _append_event_row(
+            s, run_id, "step.done", {"step_idx": step_idx, "kind": "finalize"}
+        )
+
+
+# ─── model call step ───────────────────────────────────────────────────────────
+
+@DBOS.step()
+async def step_model_call(
+    run_id: str,
+    step_idx: int,
+    user_text: str,
+    model_id: str,
+    freeze_mode: bool = False,
+) -> str:
+    """Durable model call step. Returns JSON: {answer, tool_calls, raw_json, err}.
+
+    Checks io_freeze cache first. On cache miss: runs model, stores result, caches it.
+    In freeze_mode: cache miss → returns Err instead of calling live provider.
+    """
+    from contracts.agent import AGENT_CONTRACT_ID, RUN_INPUT_V, RunInput
+    from contracts.base import ContractMeta
+
+    key = _call_key("model_call", {"user_text": user_text, "model_id": model_id})
+
+    # Check freeze cache first
+    async with _ctx.session_ctx() as s:
+        cache_row = (
+            await s.execute(
+                select(IoFreezeRow).where(
+                    IoFreezeRow.run_id == run_id,
+                    IoFreezeRow.step_idx == step_idx,
+                    IoFreezeRow.call_key == key,
+                )
+            )
+        ).scalar_one_or_none()
+        if cache_row is not None:
+            cached: StoredEnvelope = parse_contract(StoredEnvelope, cache_row.output)
+            return json.dumps(cached.body)
+
+    if freeze_mode:
+        err = Err(
+            kind=Kind.DB,
+            retryable=False,
+            blame=Blame.SYS,
+            msg="freeze_mode: no cached model output for this step",
+        )
+        return json.dumps(pack_contract(err))
+
+    # Live model call
+    from infra.model.pydantic_ai_gateway import PydanticAIModelGateway
+
+    _meta = ContractMeta(id=AGENT_CONTRACT_ID, v=RUN_INPUT_V)
+    inp = RunInput(meta=_meta, run_id=run_id, user_text=user_text)
+    gw = PydanticAIModelGateway(model_id=model_id)
+    run_result = await gw.run_tracked(inp)
+
+    result = run_result.output
+    tool_calls_list = [
+        {
+            "tool_id": tc.tool_id,
+            "in_payload": tc.in_payload,
+            "out_payload": tc.out_payload,
+            "err": pack_contract(tc.err) if tc.err else None,
+        }
+        for tc in run_result.tool_calls
+    ]
+    result_dict: dict = {
+        "answer": result.answer if isinstance(result, RunOutput) else None,
+        "tool_calls": tool_calls_list,
+        "raw_json": run_result.raw_json,
+        "err": pack_contract(result) if isinstance(result, Err) else None,
+    }
+
+    # Record step row + artifact + cache freeze output
+    is_err = isinstance(result, Err)
+    async with _ctx.session_ctx() as s:
+        in_dict = _pack_step_input(StepKind.MODEL_CALL, {"model_id": model_id})
+        out_dict = _pack_step_output(
+            {"answer": result.answer} if not is_err else {},
+            result if is_err else None,
+        )
+        stmt = (
+            pg_insert(StepRow)
+            .values(
+                run_id=run_id,
+                step_idx=step_idx,
+                kind=StepKind.MODEL_CALL,
+                input=in_dict,
+                output=out_dict,
+            )
+            .on_conflict_do_nothing()
+        )
+        await s.execute(stmt)
+
+        # Model audit artifact
+        record = ModelCallRecord(
+            run_id=run_id,
+            step_idx=step_idx,
+            model_id=model_id,
+            prompt=user_text,
+            raw_json=run_result.raw_json,
+            parsed=pack_contract(result) if not is_err else None,
+            err=result if is_err else None,
+        )
+        meta_env = pack_stored(MODEL_CALL_ID, MODEL_CALL_V, record)
+        artifact_id = str(uuid.uuid4())
+        s.add(
+            ArtifactRow(
+                artifact_id=artifact_id,
+                run_id=run_id,
+                blob_uri=f"inline:{artifact_id}",
+                meta=pack_contract(meta_env),
+            )
+        )
+
+        # Store freeze cache
+        freeze_env = pack_stored(IO_FREEZE_ID, IO_FREEZE_V, StoredEnvelope(
+            schema_id="model_result", schema_v=1, body=result_dict
+        ))
+        stmt2 = (
+            pg_insert(IoFreezeRow)
+            .values(
+                run_id=run_id,
+                step_idx=step_idx,
+                call_key=key,
+                output=pack_contract(freeze_env),
+            )
+            .on_conflict_do_nothing()
+        )
+        await s.execute(stmt2)
+
+        await _append_event_row(
+            s, run_id, "step.done", {"step_idx": step_idx, "kind": "model_call"}
+        )
+
+    return json.dumps(result_dict)
+
+
+# ─── tool call step ────────────────────────────────────────────────────────────
+
+@DBOS.step()
+async def step_record_tool_call(
+    run_id: str,
+    step_idx: int,
+    tool_id: str,
+    in_payload: str,
+    out_payload: str | None,
+    err_json: str | None,
+) -> None:
+    """Record a tool call step row and audit artifact. in_payload/out_payload are JSON strings."""
+    in_dict = json.loads(in_payload)
+    out_dict = json.loads(out_payload) if out_payload else None
+    err = parse_contract(Err, json.loads(err_json)) if err_json else None
+
+
+    record = ToolCallRecord(
+        run_id=run_id,
+        step_idx=step_idx,
+        tool_id=tool_id,
+        in_payload=in_dict,
+        out_payload=out_dict,
+        err=err,
+    )
+    meta_env = pack_stored(TOOL_CALL_ID, TOOL_CALL_V, record)
+
+    tc_data = {"tool": tool_id, "in": in_dict, "out": out_dict or {}}
+    async with _ctx.session_ctx() as s:
+        in_env = _pack_step_input(StepKind.TOOL_CALL, {"tool_id": tool_id})
+        out_env = _pack_step_output(tc_data, err)
+        stmt = (
+            pg_insert(StepRow)
+            .values(
+                run_id=run_id,
+                step_idx=step_idx,
+                kind=StepKind.TOOL_CALL,
+                input=in_env,
+                output=out_env,
+            )
+            .on_conflict_do_nothing()
+        )
+        await s.execute(stmt)
+
+        artifact_id = str(uuid.uuid4())
+        s.add(
+            ArtifactRow(
+                artifact_id=artifact_id,
+                run_id=run_id,
+                blob_uri=f"inline:{artifact_id}",
+                meta=pack_contract(meta_env),
+            )
+        )
+        await _append_event_row(
+            s, run_id, "step.done", {"step_idx": step_idx, "kind": "tool_call"}
+        )

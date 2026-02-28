@@ -7,11 +7,11 @@ event append-only semantics, artifact table, io_freeze table.
 import uuid
 
 import pytest
-from sqlalchemy import inspect, text
+from sqlalchemy import text
 
 from contracts.base import StoredEnvelope
-from contracts.codec import pack_stored, parse_stored
-from contracts.run import RUN_SPEC_ID, RUN_SPEC_V, RunSpec, RunStatus
+from contracts.codec import pack_stored
+from contracts.run import RUN_SPEC_ID, RUN_SPEC_V, RunSpec
 from contracts.step import STEP_SPEC_ID, STEP_SPEC_V, StepKind, StepSpec
 from infra.repos.artifact_repo import ArtifactRepo
 from infra.repos.event_repo import EventRepo
@@ -81,7 +81,6 @@ async def test_stored_envelope_roundtrip(run_repo):
 
 async def test_step_composite_pk_enforced(run_repo, step_repo):
     """(run_id, step_idx) composite PK prevents duplicate inserts."""
-    from sqlalchemy.exc import IntegrityError
 
     run_id = _rid()
     assert await run_repo.create_run(run_id, _spec()) is None
@@ -95,8 +94,9 @@ async def test_step_composite_pk_enforced(run_repo, step_repo):
 
 async def test_event_seq_monotonic(run_repo, event_repo):
     """Events appended in order; fetch_events_after filters correctly."""
-    from contracts.events import EventEnvelope
     import time
+
+    from contracts.events import EventEnvelope
 
     run_id = _rid()
     assert await run_repo.create_run(run_id, _spec()) is None

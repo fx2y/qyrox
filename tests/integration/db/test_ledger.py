@@ -7,7 +7,7 @@ import pytest
 from contracts.base import StoredEnvelope
 from contracts.codec import pack_stored
 from contracts.errors import Err, Kind
-from contracts.run import RUN_SPEC_ID, RUN_SPEC_V, RunSpec, RunStatus
+from contracts.run import RunSpec, RunStatus
 from contracts.step import STEP_SPEC_ID, STEP_SPEC_V, StepKind, StepSpec
 from infra.db.models import StepRow
 from infra.repos.run_repo import RunRepo

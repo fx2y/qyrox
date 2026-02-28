@@ -28,7 +28,7 @@ from contracts.tool_lookup import LOOKUP_TOOL_ID, LookupResult, Query
 from runtime.ports.model import RunResult, ToolCallInfo
 
 _OUTPUT_META = ContractMeta(id="agent", v=1)
-_MAX_RETRIES = 2
+_MAX_RETRIES = 0  # C2C: only DBOS step retry layer remains; provider retries are off
 _TOOL_CALLS: ContextVar[list[ToolCallInfo] | None] = ContextVar("_TOOL_CALLS", default=None)
 
 

@@ -129,11 +129,38 @@ def test_cmd_tail_prints_operator_error_on_http_failure(monkeypatch, capsys) -> 
     assert "HTTP 404" in capsys.readouterr().err
 
 
-def test_cmd_replay_rejects_non_monotonic_fixture(tmp_path, capsys) -> None:
-    fixture = tmp_path / "bad.jsonl"
-    fixture.write_text("\n".join([json.dumps({"seq": 2}), json.dumps({"seq": 1})]))
+def test_cmd_replay_calls_admin_route(monkeypatch, capsys) -> None:
+    """cmd_replay calls POST /admin/runs/{run_id}/replay and prints result."""
+    calls: list[tuple] = []
 
-    code = cli.cmd_replay(str(fixture))
+    def fake_post(url: str, json: dict, timeout: int) -> _Response:
+        calls.append((url, json))
+        return _Response({"run_id": "run-1", "status": "DONE"})
 
-    assert code == 1
-    assert "non-monotonic" in capsys.readouterr().err
+    monkeypatch.setattr("httpx.post", fake_post)
+
+    code = cli.cmd_replay("http://localhost:8000", "run-1", from_step=0)
+
+    assert code == 0
+    assert calls[0][0] == "http://localhost:8000/admin/runs/run-1/replay"
+    out = capsys.readouterr().out.strip()
+    assert json.loads(out)["run_id"] == "run-1"
+
+
+def test_cmd_fork_calls_admin_route(monkeypatch, capsys) -> None:
+    """cmd_fork calls POST /admin/runs/fork and prints result."""
+    calls: list[tuple] = []
+
+    def fake_post(url: str, json: dict, timeout: int) -> _Response:
+        calls.append((url, json))
+        return _Response({"run_id": "run-2", "status": "DONE"})
+
+    monkeypatch.setattr("httpx.post", fake_post)
+
+    code = cli.cmd_fork("http://localhost:8000", "run-1", from_step=2, new_run_id="run-2")
+
+    assert code == 0
+    assert calls[0][0] == "http://localhost:8000/admin/runs/fork"
+    assert calls[0][1]["source_run_id"] == "run-1"
+    out = capsys.readouterr().out.strip()
+    assert json.loads(out)["run_id"] == "run-2"
