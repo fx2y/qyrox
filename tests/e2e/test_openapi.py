@@ -13,9 +13,9 @@ SNAPSHOT = Path(__file__).parent.parent / "snapshots" / "openapi.json"
 
 @pytest.fixture(scope="module")
 def client():
-    app = create_app()
-    with TestClient(app) as c:
-        yield c
+    # Don't use context manager: avoids lifespan (which requires DBOS system DB).
+    # /openapi.json and /healthz are served from app schema without lifespan.
+    return TestClient(create_app())
 
 
 def test_openapi_snapshot(client: TestClient) -> None:

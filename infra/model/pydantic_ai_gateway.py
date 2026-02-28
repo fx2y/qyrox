@@ -38,6 +38,28 @@ class _AgentOutput(BaseModel):
     answer: str
 
 
+class ModelGatewayConfigError(RuntimeError):
+    """Raised when provider config is missing before constructing the live gateway."""
+
+
+def ensure_model_gateway_config(
+    *,
+    model_id: str,
+    openai_api_key: str | None,
+    deepseek_api_key: str | None,
+) -> None:
+    """Fail fast with an operator-grade message instead of a provider stacktrace."""
+    provider = model_id.split(":", 1)[0]
+    if provider == "openai" and not openai_api_key:
+        raise ModelGatewayConfigError(
+            f"OPENAI_API_KEY is required for model_id {model_id}; set it in env or .env before POST /runs."
+        )
+    if provider == "deepseek" and not deepseek_api_key:
+        raise ModelGatewayConfigError(
+            f"DEEPSEEK_API_KEY is required for model_id {model_id}; set it in env or .env before POST /runs."
+        )
+
+
 @dataclass
 class _TrackedAgentRun:
     result: RunOutput | Err

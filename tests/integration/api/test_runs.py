@@ -1,7 +1,6 @@
-"""Integration tests: POST /runs and GET /runs/{id} API routes.
+"""Integration tests: POST /runs and GET /runs/{id} API routes (C2B).
 
-Uses AsyncClient with ASGITransport; overrides model gateway via dependency_overrides.
-DB session uses the real test postgres with per-test rollback.
+run_id (not id) in response body. RunCreateBody supports optional run_id.
 """
 
 from __future__ import annotations
@@ -20,12 +19,11 @@ _AGENT_META = ContractMeta(id="agent", v=1)
 
 def _make_app(gw: FakeModelGateway, session_factory):
     """Create test app with model_gw + session_factory overrides."""
-
     from api.deps import get_model_gateway, get_session
     from api.main import create_app
 
     app = create_app()
-    app.state.session_factory = session_factory  # skip lifespan engine creation
+    app.state.session_factory = session_factory
 
     async def _override_session():
         async with session_factory() as session, session.begin():
@@ -44,7 +42,7 @@ def session_factory(db_engine):
 
 
 async def test_post_runs_happy_path(session_factory):
-    """POST /runs with good model returns 201 and DONE status."""
+    """POST /runs returns 201 with run_id and DONE status."""
     gw = FakeModelGateway([RunOutput(meta=_AGENT_META, answer="the full answer here")])
     app = _make_app(gw, session_factory)
 
@@ -53,12 +51,12 @@ async def test_post_runs_happy_path(session_factory):
 
     assert resp.status_code == 201
     body = resp.json()
-    assert "id" in body
+    assert "run_id" in body
     assert body["status"] == RunStatus.DONE
 
 
 async def test_post_runs_err_path(session_factory):
-    """POST /runs with failing model returns 201 and ERR status."""
+    """POST /runs with failing model returns 201 with ERR status."""
     err_out = Err(kind=Kind.MODEL, retryable=False, blame=Blame.MODEL, msg="model down")
     gw = FakeModelGateway([err_out])
     app = _make_app(gw, session_factory)
@@ -71,22 +69,37 @@ async def test_post_runs_err_path(session_factory):
 
 
 async def test_get_run_after_post(session_factory):
-    """GET /runs/{id} returns run with correct status after POST completes."""
+    """GET /runs/{run_id} returns run with correct status after POST completes."""
     gw = FakeModelGateway([RunOutput(meta=_AGENT_META, answer="answer for get test")])
     app = _make_app(gw, session_factory)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         post_resp = await client.post("/runs", json={"user_text": "test question"})
-        run_id = post_resp.json()["id"]
+        run_id = post_resp.json()["run_id"]
         get_resp = await client.get(f"/runs/{run_id}")
 
     assert get_resp.status_code == 200
-    assert get_resp.json()["id"] == run_id
+    assert get_resp.json()["run_id"] == run_id
     assert get_resp.json()["status"] == RunStatus.DONE
 
 
+async def test_post_runs_caller_supplied_run_id(session_factory):
+    """POST /runs with explicit run_id echoes it back in response."""
+    import uuid
+
+    gw = FakeModelGateway([RunOutput(meta=_AGENT_META, answer="deterministic answer")])
+    app = _make_app(gw, session_factory)
+
+    explicit_id = str(uuid.uuid4())  # unique per run — integration tests commit
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/runs", json={"user_text": "q", "run_id": explicit_id})
+
+    assert resp.status_code == 201
+    assert resp.json()["run_id"] == explicit_id
+
+
 async def test_get_run_not_found(session_factory):
-    """GET /runs/{id} returns 404 for unknown run_id."""
+    """GET /runs/{run_id} returns 404 for unknown run_id."""
     gw = FakeModelGateway([RunOutput(meta=_AGENT_META, answer="irrelevant")])
     app = _make_app(gw, session_factory)
 

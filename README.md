@@ -9,10 +9,17 @@ make bootstrap
 uv run uvicorn api.main:app --reload --port 8000
 ```
 
+`.env` is loaded by bootstrap, Alembic, and the app process, so host-port remaps and provider keys do not require manual shell export.
+
+If you have a DeepSeek key instead of an OpenAI key, set `MODEL_ID=deepseek:deepseek-chat` and `DEEPSEEK_API_KEY=...` in `.env`.
+
 ### Sample run
 
 ```sh
 # POST a run (synchronous; returns DONE|ERR)
+# Requires the provider key for your chosen MODEL_ID.
+# OpenAI default: OPENAI_API_KEY=...
+# DeepSeek: MODEL_ID=deepseek:deepseek-chat and DEEPSEEK_API_KEY=...
 curl -s -X POST http://localhost:8000/runs \
   -H 'Content-Type: application/json' \
   -d '{"user_text": "What is the capital of France?"}' | jq .
@@ -50,3 +57,7 @@ api/         – FastAPI routes/deps (imports infra + runtime + contracts)
 tests/       – unit / integration / e2e / fixtures / snapshots
 alembic/     – DB migrations
 ```
+
+## Live tool
+
+`lookup` is now a live Wikimedia/Wikipedia search adapter. Tool rows persist the real query and returned hit list rather than synthetic placeholder text.

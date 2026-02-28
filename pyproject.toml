@@ -8,11 +8,13 @@ dependencies = [
     "uvicorn[standard]>=0.34",
     "pydantic>=2.10",
     "pydantic-settings>=2.7",
+    "httpx>=0.28",
     "sqlalchemy[asyncio]>=2.0",
     "asyncpg>=0.30",
     "alembic>=1.14",
     "sse-starlette>=2.2",
     "pydantic-ai>=0.0.41",
+    "dbos>=2.13",
 ]
 
 [dependency-groups]
@@ -21,7 +23,6 @@ dev = [
     "pyright>=1.1",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
-    "httpx>=0.28",
     "pre-commit>=4.1",
 ]
 

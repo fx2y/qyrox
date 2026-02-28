@@ -1,6 +1,6 @@
 bootstrap:
 	uv sync --frozen
-	uv run python scripts/bootstrap_db.py
+	uv run python -m scripts.bootstrap_db
 	uv run alembic upgrade head
 
 fmt:

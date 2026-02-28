@@ -17,13 +17,33 @@ import sys
 from pathlib import Path
 
 
+def _print_http_error(action: str, exc) -> int:
+    response = exc.response
+    detail = response.text.strip() or "<empty body>"
+    print(
+        f"error: {action} failed with HTTP {response.status_code}: {detail}",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _print_transport_error(action: str, exc) -> int:
+    print(f"error: {action} failed: {exc}", file=sys.stderr)
+    return 1
+
+
 def cmd_run(base_url: str, user_text: str) -> int:
     """POST /runs then tail the resulting SSE event stream as JSONL."""
     import httpx
 
     url = base_url.rstrip("/")
-    resp = httpx.post(f"{url}/runs", json={"user_text": user_text}, timeout=120)
-    resp.raise_for_status()
+    try:
+        resp = httpx.post(f"{url}/runs", json={"user_text": user_text}, timeout=120)
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        return _print_http_error("POST /runs", exc)
+    except httpx.RequestError as exc:
+        return _print_transport_error("POST /runs", exc)
     body = resp.json()
     return cmd_tail(url, body["id"])
 
@@ -33,13 +53,18 @@ def cmd_tail(base_url: str, run_id: str) -> int:
     import httpx
 
     url = base_url.rstrip("/")
-    with httpx.stream("GET", f"{url}/runs/{run_id}/events", timeout=300) as stream:
-        stream.raise_for_status()
-        for line in stream.iter_lines():
-            if line.startswith("data:"):
-                data = line[5:].strip()
-                if data:
-                    print(data)
+    try:
+        with httpx.stream("GET", f"{url}/runs/{run_id}/events", timeout=300) as stream:
+            stream.raise_for_status()
+            for line in stream.iter_lines():
+                if line.startswith("data:"):
+                    data = line[5:].strip()
+                    if data:
+                        print(data)
+    except httpx.HTTPStatusError as exc:
+        return _print_http_error(f"GET /runs/{run_id}/events", exc)
+    except httpx.RequestError as exc:
+        return _print_transport_error(f"GET /runs/{run_id}/events", exc)
     return 0
 
 

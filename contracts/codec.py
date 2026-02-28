@@ -3,6 +3,7 @@
 Rules:
 - parse_contract: validates raw dict into typed contract at ingress edge
 - pack_contract: serializes contract to dict for egress edge (DB/HTTP)
+- pack_stored/parse_stored: StoredEnvelope ↔ ContractModel helpers
 - Never call model_validate or model_dump scattered across codebase
 """
 
@@ -12,7 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from contracts.base import ContractModel
+from contracts.base import ContractModel, StoredEnvelope
 
 
 def parse_contract[C: ContractModel](model_cls: type[C], raw: dict[str, Any]) -> C:
@@ -33,3 +34,15 @@ def safe_parse_contract[C: ContractModel](
         return parse_contract(model_cls, raw), None
     except ValidationError as exc:
         return None, exc
+
+
+def pack_stored(schema_id: str, schema_v: int, obj: ContractModel) -> StoredEnvelope:
+    """Wrap a ContractModel into a StoredEnvelope for DB persistence."""
+    return StoredEnvelope(schema_id=schema_id, schema_v=schema_v, body=pack_contract(obj))
+
+
+def parse_stored[C: ContractModel](
+    model_cls: type[C], envelope: StoredEnvelope
+) -> C:
+    """Unwrap a StoredEnvelope into a typed ContractModel. Raises ValidationError on mismatch."""
+    return parse_contract(model_cls, envelope.body)

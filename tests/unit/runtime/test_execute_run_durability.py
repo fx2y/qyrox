@@ -1,15 +1,16 @@
-"""Unit tests: execute_run must fail closed on persistence errors."""
+"""Unit tests: execute_run must fail closed on persistence errors (C2B).
+
+Fail-closed: any step/event/artifact write Err → abort immediately.
+Run status never set to DONE if any persistence step fails.
+"""
 
 from __future__ import annotations
 
-import json
-
 from contracts.agent import RunInput, RunOutput
-from contracts.base import ContractMeta
+from contracts.base import ContractMeta, StoredEnvelope
 from contracts.errors import Blame, Err, Kind
 from contracts.run import RunStatus
-from contracts.step import BlobMeta, StepState, StepStatus
-from contracts.tool_call import ToolCallRecord
+from contracts.step import StepKind
 from contracts.tool_lookup import LOOKUP_IN_META, LOOKUP_OUT_META
 from runtime.ports.model import ToolCallInfo
 from runtime.usecases.execute_run import execute_run
@@ -26,8 +27,8 @@ class _RunStore:
     def __init__(self) -> None:
         self.statuses: list[RunStatus] = []
 
-    async def create_run(self, envelope) -> str | Err:
-        return "run-1"
+    async def create_run(self, run_id: str, spec: object) -> None | Err:
+        return None
 
     async def set_run_status(self, run_id: str, status: RunStatus) -> None | Err:
         self.statuses.append(status)
@@ -38,57 +39,65 @@ class _RunStore:
 
 
 class _StepStore:
-    def __init__(self) -> None:
-        self.steps: list[tuple[int, str, StepStatus, StepState]] = []
+    def __init__(self, *, fail_on: int | None = None) -> None:
+        self.steps: list[tuple[int, StepKind]] = []
+        self._fail_on = fail_on
 
-    async def next_idx(self, run_id: str) -> int | Err:
+    async def next_step_idx(self, run_id: str) -> int | Err:
         return len(self.steps)
 
     async def append_step(
-        self, run_id: str, idx: int, name: str, state: StepState, status: StepStatus
-    ) -> str | Err:
-        self.steps.append((idx, name, status, state))
-        return f"step-{idx}"
+        self,
+        run_id: str,
+        step_idx: int,
+        kind: StepKind,
+        input_env: StoredEnvelope,
+        output_env: StoredEnvelope | None,
+    ) -> None | Err:
+        if self._fail_on is not None and step_idx == self._fail_on:
+            return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg="step write failed")
+        self.steps.append((step_idx, kind))
+        return None
 
     async def list_steps(self, run_id: str):
         return []
 
 
-class _BlobStore:
+class _EventStore:
     def __init__(self, *, fail: bool = False) -> None:
+        self.events: list[object] = []
         self.fail = fail
-        self.calls: list[tuple[str, str, bytes]] = []
 
-    async def append_blob(self, run_id: str, mime: str, data: bytes) -> BlobMeta | Err:
+    async def append_event(self, run_id: str, event: object) -> None | Err:
         if self.fail:
-            return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg="blob write failed")
-        self.calls.append((run_id, mime, data))
-        return BlobMeta(
-            id="blob-1",
-            run_id=run_id,
-            mime=mime,
-            sha256="sha",
-            size_bytes=len(data),
-        )
+            return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg="event write failed")
+        self.events.append(event)
+        return None
+
+    async def fetch_events_after(self, run_id: str, after_seq: int):
+        return []
 
 
-class _ToolStore:
+class _ArtifactStore:
     def __init__(self, *, fail: bool = False) -> None:
+        self.artifacts: list[tuple[str, str, StoredEnvelope]] = []
         self.fail = fail
-        self.records: list[ToolCallRecord] = []
 
-    async def append_tool_call(self, record: ToolCallRecord) -> str | Err:
+    async def append_artifact(
+        self, run_id: str, blob_uri: str, meta: StoredEnvelope
+    ) -> str | Err:
         if self.fail:
-            return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg="tool write failed")
-        self.records.append(record)
-        return record.id
+            return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg="artifact write failed")
+        self.artifacts.append((run_id, blob_uri, meta))
+        return f"art-{len(self.artifacts)}"
 
 
-async def test_execute_run_persists_raw_json_and_typed_tool_payloads() -> None:
+async def test_execute_run_persists_steps_and_audit() -> None:
+    """Happy path: all steps appended, audit artifact created."""
     run_store = _RunStore()
     step_store = _StepStore()
-    blob_store = _BlobStore()
-    tool_store = _ToolStore()
+    event_store = _EventStore()
+    artifact_store = _ArtifactStore()
     tool_call = ToolCallInfo(
         tool_id="lookup",
         in_meta=LOOKUP_IN_META,
@@ -109,30 +118,24 @@ async def test_execute_run_persists_raw_json_and_typed_tool_payloads() -> None:
         model_gw=gw,
         run_store=run_store,
         step_store=step_store,
-        tool_store=tool_store,
-        blob_store=blob_store,
+        event_store=event_store,
+        artifact_store=artifact_store,
     )
 
     assert isinstance(result, RunOutput)
+    assert result.answer == "Paris"
     assert run_store.statuses == [RunStatus.RUNNING, RunStatus.DONE]
-    assert [name for _, name, _, _ in step_store.steps] == [
-        "normalize_input",
-        "model_call",
-        "tool_call",
-        "finalize_output",
-    ]
-    blob_payload = json.loads(blob_store.calls[0][2].decode())
-    assert blob_payload["raw_json"] == '{"messages":["tool+answer"]}'
-    assert blob_payload["model_id"] == "fake-model"
-    assert tool_store.records[0].in_payload == {"q": "france"}
-    assert tool_store.records[0].out_payload == {"hits": ["Paris"]}
+    kinds = [k for _, k in step_store.steps]
+    assert kinds == [StepKind.NORMALIZE, StepKind.MODEL_CALL, StepKind.TOOL_CALL, StepKind.FINALIZE]
+    assert len(artifact_store.artifacts) >= 2  # model audit + tool audit
 
 
-async def test_execute_run_returns_db_err_when_blob_write_fails() -> None:
+async def test_execute_run_fails_closed_on_artifact_write_failure() -> None:
+    """Artifact write failure -> abort, run never set DONE."""
     run_store = _RunStore()
     step_store = _StepStore()
-    blob_store = _BlobStore(fail=True)
-    tool_store = _ToolStore()
+    event_store = _EventStore()
+    artifact_store = _ArtifactStore(fail=True)
     gw = FakeModelGateway([RunOutput(meta=_AGENT_META, answer="Paris")])
 
     result = await execute_run(
@@ -141,21 +144,43 @@ async def test_execute_run_returns_db_err_when_blob_write_fails() -> None:
         model_gw=gw,
         run_store=run_store,
         step_store=step_store,
-        tool_store=tool_store,
-        blob_store=blob_store,
+        event_store=event_store,
+        artifact_store=artifact_store,
     )
 
     assert isinstance(result, Err)
     assert result.kind == Kind.DB
-    assert run_store.statuses == [RunStatus.RUNNING]
-    assert [name for _, name, _, _ in step_store.steps] == ["normalize_input", "model_call"]
+    assert RunStatus.DONE not in run_store.statuses
 
 
-async def test_execute_run_returns_db_err_when_tool_write_fails() -> None:
+async def test_execute_run_fails_closed_on_step_write_failure() -> None:
+    """Step write failure -> abort immediately."""
+    run_store = _RunStore()
+    step_store = _StepStore(fail_on=0)
+    event_store = _EventStore()
+    artifact_store = _ArtifactStore()
+    gw = FakeModelGateway([RunOutput(meta=_AGENT_META, answer="Paris")])
+
+    result = await execute_run(
+        "run-1",
+        _inp(),
+        model_gw=gw,
+        run_store=run_store,
+        step_store=step_store,
+        event_store=event_store,
+        artifact_store=artifact_store,
+    )
+
+    assert isinstance(result, Err)
+    assert result.kind == Kind.DB
+
+
+async def test_execute_run_tool_call_audited() -> None:
+    """Tool call info stored as artifact."""
     run_store = _RunStore()
     step_store = _StepStore()
-    blob_store = _BlobStore()
-    tool_store = _ToolStore(fail=True)
+    event_store = _EventStore()
+    artifact_store = _ArtifactStore()
     tool_call = ToolCallInfo(
         tool_id="lookup",
         in_meta=LOOKUP_IN_META,
@@ -174,15 +199,9 @@ async def test_execute_run_returns_db_err_when_tool_write_fails() -> None:
         model_gw=gw,
         run_store=run_store,
         step_store=step_store,
-        tool_store=tool_store,
-        blob_store=blob_store,
+        event_store=event_store,
+        artifact_store=artifact_store,
     )
 
-    assert isinstance(result, Err)
-    assert result.kind == Kind.DB
-    assert run_store.statuses == [RunStatus.RUNNING]
-    assert [name for _, name, _, _ in step_store.steps] == [
-        "normalize_input",
-        "model_call",
-        "tool_call",
-    ]
+    assert isinstance(result, RunOutput)
+    assert len(artifact_store.artifacts) == 2

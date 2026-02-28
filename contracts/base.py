@@ -1,4 +1,4 @@
-"""Base contract primitives: ContractModel + ContractMeta."""
+"""Base contract primitives: ContractModel + ContractMeta + StoredEnvelope."""
 
 from pydantic import BaseModel, ConfigDict
 
@@ -19,3 +19,15 @@ class ContractMeta(ContractModel):
 
     id: str
     v: int
+
+
+class StoredEnvelope(ContractModel):
+    """Universal persisted wrapper: every DB payload flows through this shape.
+
+    schema_id + schema_v identify the contract; body is the packed payload dict.
+    All repos write StoredEnvelope JSON; codec helpers are the only serializers.
+    """
+
+    schema_id: str
+    schema_v: int
+    body: dict[str, object]

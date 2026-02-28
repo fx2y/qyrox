@@ -1,37 +1,39 @@
-"""Composition root: Settings, dependency providers for session and store ports."""
+"""Composition root: dependency providers for sessions, stores, and model gateway."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from functools import lru_cache
 
-from fastapi import Depends, Request
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from infra.model.pydantic_ai_gateway import PydanticAIModelGateway
-from infra.repos.blob_repo import BlobRepo
+from infra.model.pydantic_ai_gateway import (
+    ModelGatewayConfigError,
+    PydanticAIModelGateway,
+    ensure_model_gateway_config,
+)
+from infra.repos.artifact_repo import ArtifactRepo
 from infra.repos.event_repo import EventRepo
+from infra.repos.io_freeze_repo import IoFreezeRepo
 from infra.repos.run_repo import RunRepo
 from infra.repos.step_repo import StepRepo
-from infra.repos.tool_repo import ToolCallRepo
-
-
-class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost/agent"
-    model_id: str = "openai:gpt-4.1-mini"
-
-
-@lru_cache
-def get_settings() -> Settings:
-    return Settings()
+from infra.settings import get_settings
 
 
 @lru_cache
 def get_model_gateway() -> PydanticAIModelGateway:
     """Singleton model gateway; constructed once from settings."""
-    return PydanticAIModelGateway(model_id=get_settings().model_id)
+    settings = get_settings()
+    try:
+        ensure_model_gateway_config(
+            model_id=settings.model_id,
+            openai_api_key=settings.openai_api_key,
+            deepseek_api_key=settings.deepseek_api_key,
+        )
+    except ModelGatewayConfigError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return PydanticAIModelGateway(model_id=settings.model_id)
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -48,13 +50,13 @@ def get_step_store(session: AsyncSession = Depends(get_session)) -> StepRepo:
     return StepRepo(session)
 
 
-def get_tool_store(session: AsyncSession = Depends(get_session)) -> ToolCallRepo:
-    return ToolCallRepo(session)
-
-
-def get_blob_store(session: AsyncSession = Depends(get_session)) -> BlobRepo:
-    return BlobRepo(session)
-
-
 def get_event_store(session: AsyncSession = Depends(get_session)) -> EventRepo:
     return EventRepo(session)
+
+
+def get_artifact_store(session: AsyncSession = Depends(get_session)) -> ArtifactRepo:
+    return ArtifactRepo(session)
+
+
+def get_io_freeze_store(session: AsyncSession = Depends(get_session)) -> IoFreezeRepo:
+    return IoFreezeRepo(session)

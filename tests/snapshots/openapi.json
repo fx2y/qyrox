@@ -176,30 +176,8 @@
             "content": {
               "text/event-stream": {
                 "schema": {
-                  "$defs": {
-                    "ContractMeta": {
-                      "additionalProperties": false,
-                      "description": "Identifies a contract family and schema version for persistence.",
-                      "properties": {
-                        "id": {
-                          "title": "Id",
-                          "type": "string"
-                        },
-                        "v": {
-                          "title": "V",
-                          "type": "integer"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "v"
-                      ],
-                      "title": "ContractMeta",
-                      "type": "object"
-                    }
-                  },
                   "additionalProperties": false,
-                  "description": "Typed SSE event projected from durable ledger rows.\n\nseq: monotonic integer for Last-Event-ID resume; stable across reconnects.",
+                  "description": "Typed event stored as a row in the event table (ev jsonb column).\n\nseq: monotonic per-run sequence number; stable across reconnects.\ntype: e.g. 'run.started', 'step.done', 'run.err'.\nrun_id: FK to run table.\npayload: domain-specific event data (depends on type).",
                   "properties": {
                     "seq": {
                       "title": "Seq",
@@ -217,9 +195,6 @@
                       "title": "Run Id",
                       "type": "string"
                     },
-                    "payload_meta": {
-                      "$ref": "#/$defs/ContractMeta"
-                    },
                     "payload": {
                       "additionalProperties": true,
                       "title": "Payload",
@@ -231,7 +206,6 @@
                     "type",
                     "ts",
                     "run_id",
-                    "payload_meta",
                     "payload"
                   ],
                   "title": "EventEnvelope",
@@ -289,6 +263,17 @@
           "user_text": {
             "type": "string",
             "title": "User Text"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
           }
         },
         "additionalProperties": false,
@@ -301,9 +286,9 @@
       },
       "RunCreateResponse": {
         "properties": {
-          "id": {
+          "run_id": {
             "type": "string",
-            "title": "Id"
+            "title": "Run Id"
           },
           "status": {
             "$ref": "#/components/schemas/RunStatus"
@@ -312,7 +297,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "id",
+          "run_id",
           "status"
         ],
         "title": "RunCreateResponse",
@@ -330,32 +315,32 @@
       },
       "RunView": {
         "properties": {
-          "id": {
+          "run_id": {
             "type": "string",
-            "title": "Id"
+            "title": "Run Id"
           },
           "status": {
             "$ref": "#/components/schemas/RunStatus"
-          },
-          "input_contract_id": {
-            "type": "string",
-            "title": "Input Contract Id"
-          },
-          "input_v": {
-            "type": "integer",
-            "title": "Input V"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "id",
-          "status",
-          "input_contract_id",
-          "input_v"
+          "run_id",
+          "status"
         ],
         "title": "RunView",
-        "description": "Read-only summary of a run row (returned by GET /runs/{id})."
+        "description": "Read-only run summary returned by GET /runs/{id}."
+      },
+      "StepKind": {
+        "type": "string",
+        "enum": [
+          "normalize",
+          "model_call",
+          "tool_call",
+          "finalize"
+        ],
+        "title": "StepKind"
       },
       "StepListView": {
         "properties": {
@@ -380,46 +365,26 @@
         "title": "StepListView",
         "description": "Paginated step list response."
       },
-      "StepStatus": {
-        "type": "string",
-        "enum": [
-          "PENDING",
-          "RUNNING",
-          "DONE",
-          "ERR"
-        ],
-        "title": "StepStatus"
-      },
       "StepView": {
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
           "run_id": {
             "type": "string",
             "title": "Run Id"
           },
-          "idx": {
+          "step_idx": {
             "type": "integer",
-            "title": "Idx"
+            "title": "Step Idx"
           },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "status": {
-            "$ref": "#/components/schemas/StepStatus"
+          "kind": {
+            "$ref": "#/components/schemas/StepKind"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "id",
           "run_id",
-          "idx",
-          "name",
-          "status"
+          "step_idx",
+          "kind"
         ],
         "title": "StepView",
         "description": "Step summary for GET /runs/{id}/steps."

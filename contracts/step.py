@@ -1,34 +1,43 @@
-"""Step and blob contracts: ledger row shapes with typed state envelopes."""
+"""Step and freeze contracts: ledger row shapes for execution facts."""
 
 from enum import StrEnum
 
-from contracts.base import ContractMeta, ContractModel
+from contracts.base import ContractModel
 from contracts.errors import Err
 
-STEP_CONTRACT_ID = "step"
-BLOB_CONTRACT_ID = "blob"
+STEP_SPEC_ID = "step.spec"
+STEP_SPEC_V = 1
+IO_FREEZE_ID = "io_freeze"
+IO_FREEZE_V = 1
 
 
-class StepStatus(StrEnum):
-    PENDING = "PENDING"
-    RUNNING = "RUNNING"
-    DONE = "DONE"
-    ERR = "ERR"
+class StepKind(StrEnum):
+    NORMALIZE = "normalize"
+    MODEL_CALL = "model_call"
+    TOOL_CALL = "tool_call"
+    FINALIZE = "finalize"
 
 
-class StepState(ContractModel):
-    """Typed payload for a step row; wraps state_json in the ledger."""
+class StepSpec(ContractModel):
+    """Input stored in step.input jsonb: describes what this step does."""
 
-    meta: ContractMeta
+    kind: StepKind
+    data: dict[str, object]
+
+
+class StepOutput(ContractModel):
+    """Output stored in step.output jsonb: result of executing this step."""
+
     data: dict[str, object]
     err: Err | None = None
 
 
-class BlobMeta(ContractModel):
-    """Reference to an immutable binary artifact stored in the blob table."""
+class IoFreezeRecord(ContractModel):
+    """Read-through cache record stored in io_freeze table.
 
-    id: str
-    run_id: str
-    mime: str
-    sha256: str
-    size_bytes: int
+    call_key is a deterministic hash of (tool_name, args).
+    output is the frozen tool result for replay fidelity.
+    """
+
+    call_key: str
+    output: dict[str, object]

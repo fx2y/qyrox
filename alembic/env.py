@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from infra.db.models import Base  # registers all table metadata
+from infra.settings import load_dotenv
 
 config = context.config
 
@@ -18,6 +19,7 @@ target_metadata = Base.metadata
 
 
 def get_url() -> str:
+    load_dotenv()
     return os.environ.get(
         "DATABASE_URL",
         config.get_main_option("sqlalchemy.url", ""),

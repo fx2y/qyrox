@@ -1,24 +1,16 @@
-"""StepRepo: append-only step operations. No update_step; monotonic idx enforced here."""
+"""StepRepo: append-only step operations for C2 schema. No update_step."""
 
-import json
-import uuid
-from time import time
+from datetime import datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from contracts.api import StepView
+from contracts.base import StoredEnvelope
 from contracts.codec import pack_contract
 from contracts.errors import Blame, Err, Kind
-from contracts.step import StepState, StepStatus
+from contracts.step import StepKind
 from infra.db.models import StepRow
-
-
-def _step_times(status: StepStatus) -> tuple[float, float | None]:
-    now = time()
-    if status in {StepStatus.DONE, StepStatus.ERR}:
-        return now, now
-    return now, None
 
 
 class StepRepo:
@@ -28,39 +20,34 @@ class StepRepo:
     async def append_step(
         self,
         run_id: str,
-        idx: int,
-        name: str,
-        state: StepState,
-        status: StepStatus,
-    ) -> str | Err:
+        step_idx: int,
+        kind: StepKind,
+        input_env: StoredEnvelope,
+        output_env: StoredEnvelope | None = None,
+    ) -> None | Err:
+        """Append a completed step row. step_idx must be pre-calculated via next_step_idx."""
         try:
-            step_id = str(uuid.uuid4())
-            started_at, ended_at = _step_times(status)
+            now = datetime.now(timezone.utc)
             self._s.add(
                 StepRow(
-                    id=step_id,
                     run_id=run_id,
-                    idx=idx,
-                    name=name,
-                    status=status,
-                    started_at=started_at,
-                    ended_at=ended_at,
-                    state_contract_id=state.meta.id,
-                    state_v=state.meta.v,
-                    state_json=json.dumps(state.data),
-                    err_json=json.dumps(pack_contract(state.err)) if state.err else None,
+                    step_idx=step_idx,
+                    kind=kind,
+                    input=pack_contract(input_env),
+                    output=pack_contract(output_env) if output_env is not None else None,
+                    started_at=now,
+                    ended_at=now if output_env is not None else None,
                 )
             )
             await self._s.flush()
-            return step_id
         except Exception as exc:
             return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))
 
-    async def next_idx(self, run_id: str) -> int | Err:
-        """Return the next monotonic idx for run_id (max+1, or 0 if first)."""
+    async def next_step_idx(self, run_id: str) -> int | Err:
+        """Return next monotonic step_idx for run_id (max+1, or 0 if first)."""
         try:
             result = await self._s.execute(
-                select(func.max(StepRow.idx)).where(StepRow.run_id == run_id)
+                select(func.max(StepRow.step_idx)).where(StepRow.run_id == run_id)
             )
             max_idx = result.scalar_one_or_none()
             return 0 if max_idx is None else max_idx + 1
@@ -72,20 +59,16 @@ class StepRepo:
             rows = (
                 (
                     await self._s.execute(
-                        select(StepRow).where(StepRow.run_id == run_id).order_by(StepRow.idx)
+                        select(StepRow)
+                        .where(StepRow.run_id == run_id)
+                        .order_by(StepRow.step_idx)
                     )
                 )
                 .scalars()
                 .all()
             )
             return [
-                StepView(
-                    id=r.id,
-                    run_id=r.run_id,
-                    idx=r.idx,
-                    name=r.name,
-                    status=StepStatus(r.status),
-                )
+                StepView(run_id=r.run_id, step_idx=r.step_idx, kind=StepKind(r.kind))
                 for r in rows
             ]
         except Exception as exc:

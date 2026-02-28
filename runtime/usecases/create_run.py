@@ -1,12 +1,10 @@
-"""create_run usecase: validate envelope, persist via RunStore, return RunCreateResponse."""
+"""create_run usecase: validate spec, persist via RunStore. (C2B: caller provides run_id)"""
 
 from contracts.errors import Err
-from contracts.run import RunCreateResponse, RunInputEnvelope, RunStatus
+from contracts.run import RunSpec, RunStatus, RunView
 from runtime.ports.store import RunStore
 
 
-async def create_run(store: RunStore, envelope: RunInputEnvelope) -> RunCreateResponse | Err:
-    result = await store.create_run(envelope)
-    if isinstance(result, Err):
-        return result
-    return RunCreateResponse(id=result, status=RunStatus.PENDING)
+async def create_run(store: RunStore, run_id: str, spec: RunSpec) -> None | Err:
+    """Create a run row. Returns None on success or Err on DB failure."""
+    return await store.create_run(run_id, spec)

@@ -1,4 +1,7 @@
-"""API SSE tests: route transport, resume, and typed error frames."""
+"""API SSE tests: route transport, resume, and typed error frames (C2B).
+
+EventEnvelope v2: no payload_meta field. RunView.run_id (not id).
+"""
 
 from __future__ import annotations
 
@@ -7,7 +10,6 @@ from typing import Any
 
 from httpx import ASGITransport, AsyncClient
 
-from contracts.base import ContractMeta
 from contracts.errors import Blame, Err, Kind
 from contracts.events import EventEnvelope
 from contracts.run import RunStatus, RunView
@@ -32,7 +34,7 @@ class _EventStore:
 
 
 def _done_run() -> RunView:
-    return RunView(id="run-1", status=RunStatus.DONE, input_contract_id="run.input", input_v=1)
+    return RunView(run_id="run-1", status=RunStatus.DONE)
 
 
 def _event(seq: int, type_: str) -> EventEnvelope:
@@ -41,7 +43,6 @@ def _event(seq: int, type_: str) -> EventEnvelope:
         type=type_,
         ts=1_000_000.0 + seq,
         run_id="run-1",
-        payload_meta=ContractMeta(id="event", v=1),
         payload={"seq": seq},
     )
 

@@ -4,14 +4,32 @@ from __future__ import annotations
 
 import json
 
+import httpx
+
 from runtime import cli
 
 
 class _Response:
-    def __init__(self, payload: dict[str, object]) -> None:
+    def __init__(
+        self,
+        payload: dict[str, object],
+        *,
+        status_code: int = 200,
+        text: str | None = None,
+    ) -> None:
         self._payload = payload
+        self.status_code = status_code
+        self.text = text or json.dumps(payload)
 
     def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            request = httpx.Request("POST", "http://localhost:8000/runs")
+            response = httpx.Response(
+                self.status_code,
+                request=request,
+                text=self.text,
+            )
+            raise httpx.HTTPStatusError("boom", request=request, response=response)
         return None
 
     def json(self) -> dict[str, object]:
@@ -79,6 +97,36 @@ def test_cmd_tail_uses_runs_events_route(monkeypatch, capsys) -> None:
     assert stream.raise_called is True
     assert seen == ["GET http://localhost:8000/runs/run-1/events"]
     assert capsys.readouterr().out.strip() == '{"seq":0}'
+
+
+def test_cmd_run_prints_operator_error_on_http_failure(monkeypatch, capsys) -> None:
+    def fake_post(url: str, json: dict[str, object], timeout: int) -> _Response:
+        return _Response({}, status_code=503, text='{"detail":"OPENAI_API_KEY missing"}')
+
+    monkeypatch.setattr("httpx.post", fake_post)
+
+    code = cli.cmd_run("http://localhost:8000", "hello")
+
+    assert code == 1
+    assert "HTTP 503" in capsys.readouterr().err
+
+
+def test_cmd_tail_prints_operator_error_on_http_failure(monkeypatch, capsys) -> None:
+    class _BrokenStream(_Stream):
+        def raise_for_status(self) -> None:
+            request = httpx.Request("GET", self.url)
+            response = httpx.Response(404, request=request, text='{"detail":"run not found"}')
+            raise httpx.HTTPStatusError("boom", request=request, response=response)
+
+    def fake_stream(method: str, url: str, timeout: int) -> _BrokenStream:
+        return _BrokenStream(url, [])
+
+    monkeypatch.setattr("httpx.stream", fake_stream)
+
+    code = cli.cmd_tail("http://localhost:8000", "missing")
+
+    assert code == 1
+    assert "HTTP 404" in capsys.readouterr().err
 
 
 def test_cmd_replay_rejects_non_monotonic_fixture(tmp_path, capsys) -> None:

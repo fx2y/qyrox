@@ -21,18 +21,26 @@ make bootstrap
 uv run uvicorn api.main:app --reload --port 8000
 ```
 
+`.env` is loaded automatically by bootstrap, Alembic, and app startup. If `5432` is occupied, change both `POSTGRES_PORT` and `DATABASE_URL` in `.env`; `make bootstrap` will follow the remapped port without manual env export.
+
+If you are using DeepSeek instead of OpenAI, set:
+```bash
+MODEL_ID=deepseek:deepseek-chat
+DEEPSEEK_API_KEY=...
+```
+
 ## Verify Everything Works
 
 ```bash
 # Health check
 curl http://localhost:8000/healthz
 
-# Create a run (requires external LLM API key if using real model)
+# Create a run (requires the matching provider key in env or .env)
 curl -X POST http://localhost:8000/runs \
   -H 'Content-Type: application/json' \
   -d '{"user_text": "What is the capital of France?"}'
 
-# Or use CLI
+# Or use CLI; transport/config failures print concise operator errors to stderr
 python -m runtime.cli run --text "What is the capital of France?"
 
 # Or use tests (no external API needed)
@@ -60,13 +68,15 @@ POSTGRES_PORT=5432
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/agent
 # MODEL_ID=openai:gpt-4-turbo  # optional; defaults to gpt-4.1-mini
 # OPENAI_API_KEY=sk-...        # required only if using real model
+# MODEL_ID=deepseek:deepseek-chat
+# DEEPSEEK_API_KEY=...         # use this instead if running DeepSeek
 ```
 
 ## Without External LLM (for development/testing)
 
 All tests use `FakeModelGateway` and do NOT require API keys:
 ```bash
-uv run pytest               # 64 tests, all green, no external calls
+uv run pytest               # full test suite, no external model calls
 uv run pytest tests/unit   # unit tests only
 ```
 

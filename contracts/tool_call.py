@@ -1,20 +1,18 @@
-"""Tool-call ledger contracts: typed I/O record for every tool invocation."""
+"""Tool-call audit contracts: typed I/O record for every tool invocation."""
 
-from contracts.base import ContractMeta, ContractModel
+from contracts.base import ContractModel
 from contracts.errors import Err
 
-TOOL_CALL_CONTRACT_ID = "tool_call"
+TOOL_CALL_ID = "tool_call"
+TOOL_CALL_V = 2
 
 
 class ToolCallRecord(ContractModel):
-    """Immutable ledger record for one tool invocation (input + output)."""
+    """Immutable audit record for one tool invocation. Stored as artifact."""
 
-    id: str
     run_id: str
-    step_id: str
+    step_idx: int
     tool_id: str
-    in_meta: ContractMeta
     in_payload: dict[str, object]
-    out_meta: ContractMeta | None = None
     out_payload: dict[str, object] | None = None
     err: Err | None = None

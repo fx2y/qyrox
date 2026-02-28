@@ -1,21 +1,15 @@
-"""Create the target Postgres database if missing.
-
-Usage:
-    uv run python scripts/bootstrap_db.py
-
-Reads DATABASE_URL from the environment or .env via pydantic-settings loading in shell.
-Only supports PostgreSQL URLs because this project is Postgres-first by design.
-"""
+"""Create target Postgres databases if missing. Provisions both app DB and DBOS system DB."""
 
 from __future__ import annotations
 
 import asyncio
 import os
 from dataclasses import dataclass
-from pathlib import Path
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 import asyncpg
+
+from infra.settings import load_dotenv
 
 
 @dataclass(frozen=True)
@@ -24,20 +18,14 @@ class DbTarget:
     database: str
 
 
-def _target_from_env() -> DbTarget:
-    raw = os.environ.get("DATABASE_URL") or _read_dotenv_value("DATABASE_URL")
-    if not raw:
-        raise SystemExit("DATABASE_URL is required")
-
+def _parse_target(raw: str) -> DbTarget:
     normalized = raw.replace("+asyncpg", "")
     parts = urlsplit(normalized)
     if parts.scheme not in {"postgresql", "postgres"}:
-        raise SystemExit(f"unsupported DATABASE_URL scheme: {parts.scheme}")
-
+        raise SystemExit(f"unsupported DB URL scheme: {parts.scheme!r}")
     database = parts.path.lstrip("/")
     if not database:
-        raise SystemExit("DATABASE_URL must include a database name")
-
+        raise SystemExit(f"DB URL must include a database name: {raw!r}")
     admin_parts = SplitResult(
         scheme=parts.scheme,
         netloc=parts.netloc,
@@ -48,18 +36,20 @@ def _target_from_env() -> DbTarget:
     return DbTarget(admin_url=urlunsplit(admin_parts), database=database)
 
 
-def _read_dotenv_value(key: str) -> str | None:
-    env_path = Path(".env")
-    if not env_path.exists():
-        return None
-    for line in env_path.read_text().splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        name, value = stripped.split("=", 1)
-        if name.strip() == key:
-            return value.strip()
-    return None
+def _targets_from_env() -> list[DbTarget]:
+    load_dotenv()
+    targets: list[DbTarget] = []
+
+    app_url = os.environ.get("DATABASE_URL")
+    if not app_url:
+        raise SystemExit("DATABASE_URL is required")
+    targets.append(_parse_target(app_url))
+
+    sys_url = os.environ.get("DBOS_SYSTEM_DATABASE_URL")
+    if sys_url:
+        targets.append(_parse_target(sys_url))
+
+    return targets
 
 
 async def _ensure_database(target: DbTarget) -> None:
@@ -79,8 +69,13 @@ async def _ensure_database(target: DbTarget) -> None:
         await conn.close()
 
 
+async def _bootstrap_all(targets: list[DbTarget]) -> None:
+    for target in targets:
+        await _ensure_database(target)
+
+
 def main() -> None:
-    asyncio.run(_ensure_database(_target_from_env()))
+    asyncio.run(_bootstrap_all(_targets_from_env()))
 
 
 if __name__ == "__main__":

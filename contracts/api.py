@@ -2,13 +2,14 @@
 
 from contracts.base import ContractModel
 from contracts.run import RunStatus
-from contracts.step import StepStatus
+from contracts.step import StepKind
 
 
 class RunCreateBody(ContractModel):
     """Request body for POST /runs."""
 
     user_text: str
+    run_id: str | None = None  # optional caller-supplied idempotency key (C2C+)
 
 
 class HealthResponse(ContractModel):
@@ -20,18 +21,16 @@ class HealthResponse(ContractModel):
 class RunListItem(ContractModel):
     """Minimal run summary for list responses."""
 
-    id: str
+    run_id: str
     status: RunStatus
 
 
 class StepView(ContractModel):
     """Step summary for GET /runs/{id}/steps."""
 
-    id: str
     run_id: str
-    idx: int
-    name: str
-    status: StepStatus
+    step_idx: int
+    kind: StepKind
 
 
 class StepListView(ContractModel):
@@ -39,3 +38,26 @@ class StepListView(ContractModel):
 
     run_id: str
     steps: tuple[StepView, ...]
+
+
+class ReplayRequest(ContractModel):
+    """Request body for replay/fork operations (C2D+)."""
+
+    run_id: str
+    from_step_idx: int = 0  # restart from this step index
+
+
+class ForkRequest(ContractModel):
+    """Fork a run from step N with a new run_id (C2D+)."""
+
+    source_run_id: str
+    from_step_idx: int
+    new_run_id: str | None = None
+
+
+class TraceView(ContractModel):
+    """JSONL-exportable run trace (C2D+)."""
+
+    run_id: str
+    status: RunStatus
+    events: tuple[dict[str, object], ...]
