@@ -7,6 +7,8 @@ from contracts.base import ContractMeta
 from contracts.errors import Blame, Err, Kind
 from infra.repos.blob_repo import BlobRepo
 from infra.repos.run_repo import RunRepo
+from infra.repos.step_repo import StepRepo
+from infra.repos.tool_repo import ToolCallRepo
 from runtime.usecases.execute_run import execute_run, persist_model_call
 from tests.fakes.fake_model_gateway import FakeModelGateway
 
@@ -27,6 +29,16 @@ def run_repo(db_session):
 @pytest.fixture
 def blob_repo(db_session):
     return BlobRepo(db_session)
+
+
+@pytest.fixture
+def step_repo(db_session):
+    return StepRepo(db_session)
+
+
+@pytest.fixture
+def tool_repo(db_session):
+    return ToolCallRepo(db_session)
 
 
 async def test_model_artifacts_persisted(run_repo, blob_repo):
@@ -65,8 +77,8 @@ async def test_error_artifacts_persisted(run_repo, blob_repo):
     assert not isinstance(blob_meta, Err)
 
 
-async def test_execute_run_persists_and_returns(run_repo, blob_repo):
-    """execute_run calls gateway, persists artifact, returns output."""
+async def test_execute_run_persists_and_returns(run_repo, blob_repo, step_repo, tool_repo):
+    """execute_run full pipeline persists steps and returns output."""
     run_id = await run_repo.create_run(_envelope())
     assert isinstance(run_id, str)
 
@@ -74,13 +86,21 @@ async def test_execute_run_persists_and_returns(run_repo, blob_repo):
     gw = FakeModelGateway([good_output])
     inp = RunInput(meta=_META, run_id=run_id, user_text="test prompt")
 
-    result = await execute_run(inp, gw, blob_repo)
+    result = await execute_run(
+        run_id,
+        inp,
+        model_gw=gw,
+        run_store=run_repo,
+        step_store=step_repo,
+        tool_store=tool_repo,
+        blob_store=blob_repo,
+    )
     assert isinstance(result, RunOutput)
     assert result.answer == "complete answer here"
     assert len(gw.calls) == 1
 
 
-async def test_execute_run_err_is_persisted(run_repo, blob_repo):
+async def test_execute_run_err_is_persisted(run_repo, blob_repo, step_repo, tool_repo):
     """execute_run persists Err artifact when gateway fails."""
     run_id = await run_repo.create_run(_envelope())
     assert isinstance(run_id, str)
@@ -89,6 +109,14 @@ async def test_execute_run_err_is_persisted(run_repo, blob_repo):
     gw = FakeModelGateway([err_output])
     inp = RunInput(meta=_META, run_id=run_id, user_text="test prompt")
 
-    result = await execute_run(inp, gw, blob_repo)
+    result = await execute_run(
+        run_id,
+        inp,
+        model_gw=gw,
+        run_store=run_repo,
+        step_store=step_repo,
+        tool_store=tool_repo,
+        blob_store=blob_repo,
+    )
     assert isinstance(result, Err)
     assert result.msg == "timeout"
