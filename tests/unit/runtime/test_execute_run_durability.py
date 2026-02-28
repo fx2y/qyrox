@@ -83,9 +83,7 @@ class _ArtifactStore:
         self.artifacts: list[tuple[str, str, StoredEnvelope]] = []
         self.fail = fail
 
-    async def append_artifact(
-        self, run_id: str, blob_uri: str, meta: StoredEnvelope
-    ) -> str | Err:
+    async def append_artifact(self, run_id: str, blob_uri: str, meta: StoredEnvelope) -> str | Err:
         if self.fail:
             return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg="artifact write failed")
         self.artifacts.append((run_id, blob_uri, meta))

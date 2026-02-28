@@ -59,17 +59,14 @@ class StepRepo:
             rows = (
                 (
                     await self._s.execute(
-                        select(StepRow)
-                        .where(StepRow.run_id == run_id)
-                        .order_by(StepRow.step_idx)
+                        select(StepRow).where(StepRow.run_id == run_id).order_by(StepRow.step_idx)
                     )
                 )
                 .scalars()
                 .all()
             )
             return [
-                StepView(run_id=r.run_id, step_idx=r.step_idx, kind=StepKind(r.kind))
-                for r in rows
+                StepView(run_id=r.run_id, step_idx=r.step_idx, kind=StepKind(r.kind)) for r in rows
             ]
         except Exception as exc:
             return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))

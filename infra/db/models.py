@@ -16,9 +16,7 @@ class RunRow(Base):
 
     run_id: Mapped[str] = mapped_column(Text, primary_key=True)
     status: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     input: Mapped[dict] = mapped_column(JSONB, nullable=False)  # StoredEnvelope
 
 
@@ -28,7 +26,7 @@ class StepRow(Base):
     run_id: Mapped[str] = mapped_column(Text, ForeignKey("run.run_id"), primary_key=True)
     step_idx: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(Text, nullable=False)
-    input: Mapped[dict] = mapped_column(JSONB, nullable=False)   # StoredEnvelope
+    input: Mapped[dict] = mapped_column(JSONB, nullable=False)  # StoredEnvelope
     output: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # StoredEnvelope | None
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -73,15 +73,16 @@ async def run_workflow(
     # Build final RunOutput|Err from model result
     if model_result.get("err"):
         from contracts.codec import parse_contract
+
         result: RunOutput | Err = parse_contract(Err, model_result["err"])
     else:
         from contracts.base import ContractMeta
-        result = RunOutput(
-            meta=ContractMeta(id="agent", v=1), answer=model_result["answer"]
-        )
+
+        result = RunOutput(meta=ContractMeta(id="agent", v=1), answer=model_result["answer"])
 
     # stepN: finalize (record)
     from contracts.codec import pack_contract
+
     await step_record_finalize(run_id, step_idx, json.dumps(pack_contract(result)))
 
     # Terminal status + event

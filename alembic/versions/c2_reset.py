@@ -53,8 +53,8 @@ def upgrade() -> None:
         sa.Column("run_id", sa.Text(), sa.ForeignKey("run.run_id"), nullable=False),
         sa.Column("step_idx", sa.Integer(), nullable=False),
         sa.Column("kind", sa.Text(), nullable=False),
-        sa.Column("input", sa.JSON(), nullable=False),   # StoredEnvelope
-        sa.Column("output", sa.JSON(), nullable=True),   # StoredEnvelope | null if in-flight
+        sa.Column("input", sa.JSON(), nullable=False),  # StoredEnvelope
+        sa.Column("output", sa.JSON(), nullable=True),  # StoredEnvelope | null if in-flight
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("run_id", "step_idx"),

@@ -1,10 +1,14 @@
 """FastAPI app factory with lifespan-managed DB engine and DBOS launch.
 
-DBOS initialization order (required by Starlette middleware constraint):
+Kill-safe restart protocol (required by Starlette middleware constraint):
   1. DBOS(config=..., fastapi=app) in create_app() → registers middleware before any ASGI call
-  2. Engine + session_factory + infra.dbos._ctx.init() BEFORE DBOS.launch()
-  3. DBOS.launch() in lifespan → connects to system DB and starts background workers
-  4. DBOS.destroy() in lifespan teardown
+  2. register_workflows() imports workflow modules → @DBOS.workflow/@DBOS.step decorators fire
+  3. Engine + session_factory + _ctx.init() in lifespan BEFORE DBOS.launch()
+  4. DBOS.launch() → connects system DB, starts background workers, resumes pending workflows
+  5. DBOS.destroy(destroy_registry=False) preserves registry for test re-use
+  6. engine.dispose() cleans app DB pool
+
+On kill -9: DBOS system DB retains workflow checkpoint; restart replays from last step.
 """
 
 from contextlib import asynccontextmanager
@@ -23,7 +27,7 @@ from infra.settings import load_dotenv
 async def lifespan(app: FastAPI):
     settings = get_settings()
 
-    # App DB engine (separate from DBOS's own pool)
+    # App DB engine (asyncpg pool; separate from DBOS's own psycopg pool)
     engine = make_engine(settings.database_url)
     app.state.engine = engine
     session_factory = make_session_factory(engine)
@@ -31,10 +35,12 @@ async def lifespan(app: FastAPI):
 
     # Initialize module-level context BEFORE DBOS.launch() so steps can use it on replay
     from infra.dbos import _ctx as dbos_ctx
+
     dbos_ctx.init(session_factory)
 
     if getattr(app.state, "dbos_enabled", False):
         from dbos import DBOS
+
         DBOS.launch()
 
     yield
@@ -42,7 +48,9 @@ async def lifespan(app: FastAPI):
     await engine.dispose()
     if getattr(app.state, "dbos_enabled", False):
         from dbos import DBOS
-        DBOS.destroy()
+
+        # destroy_registry=False preserves @DBOS.workflow registrations across test cycles
+        DBOS.destroy(destroy_registry=False)
 
 
 def create_app() -> FastAPI:
@@ -56,18 +64,20 @@ def create_app() -> FastAPI:
     app.include_router(steps.router)
     app.include_router(events.router)
 
-    # Import and register admin routes (C2D)
     from api.routes import runs_admin
+
     app.include_router(runs_admin.router)
 
     # DBOS middleware must be added before first ASGI call (Starlette constraint).
-    # Skip gracefully if config is invalid (test/dev environments without system DB).
+    # Skip gracefully if config is invalid (test/dev without system DB).
     try:
         dbos_cfg = build_dbos_config(settings)
         from dbos import DBOS
 
-        import infra.dbos.workflows as _  # noqa: F401
+        from infra.dbos import register_workflows
 
+        # Register workflow modules BEFORE DBOS constructor (decorator-time registration)
+        register_workflows()
         DBOS(config=dbos_cfg, fastapi=app)
         app.state.dbos_enabled = True
     except DBOSConfigError:

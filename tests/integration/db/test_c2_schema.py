@@ -88,7 +88,9 @@ async def test_step_composite_pk_enforced(run_repo, step_repo):
     assert await step_repo.append_step(run_id, 0, StepKind.NORMALIZE, env) is None
 
     # Duplicate (run_id, step_idx=0) must fail
-    err = await step_repo.append_step(run_id, 0, StepKind.MODEL_CALL, _step_env(StepKind.MODEL_CALL))
+    err = await step_repo.append_step(
+        run_id, 0, StepKind.MODEL_CALL, _step_env(StepKind.MODEL_CALL)
+    )
     assert err is not None  # Returns Err on constraint violation
 
 
@@ -130,7 +132,10 @@ async def test_io_freeze_get_put(run_repo, step_repo, io_freeze_repo):
     """put_freeze then get_freeze returns same StoredEnvelope."""
     run_id = _rid()
     assert await run_repo.create_run(run_id, _spec()) is None
-    assert await step_repo.append_step(run_id, 0, StepKind.NORMALIZE, _step_env(StepKind.NORMALIZE)) is None
+    assert (
+        await step_repo.append_step(run_id, 0, StepKind.NORMALIZE, _step_env(StepKind.NORMALIZE))
+        is None
+    )
 
     env = pack_stored(RUN_SPEC_ID, RUN_SPEC_V, RunSpec(user_text="frozen"))
     await io_freeze_repo.put_freeze(run_id, 0, "key-1", env)

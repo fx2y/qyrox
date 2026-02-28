@@ -62,9 +62,15 @@ def _ast_grep(pattern: str) -> list[str]:
 
 def test_codec_is_only_model_dump_seam() -> None:
     matches = _ast_grep("$X.model_dump($$$ARGS)")
-    assert matches == ['contracts/codec.py:26:    return obj.model_dump(mode="json")']
+    assert matches == [
+        'contracts/codec.py:27:    return obj.model_dump(mode="json")',
+        "contracts/codec.py:39:    return model_cls.model_validate(raw).model_dump()",
+    ]
 
 
 def test_codec_is_only_model_validate_seam() -> None:
     matches = _ast_grep("$T.model_validate($$$ARGS)")
-    assert matches == ["contracts/codec.py:21:    return model_cls.model_validate(raw)"]
+    assert matches == [
+        "contracts/codec.py:22:    return model_cls.model_validate(raw)",
+        "contracts/codec.py:39:    return model_cls.model_validate(raw).model_dump()",
+    ]

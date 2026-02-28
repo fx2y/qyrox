@@ -15,6 +15,7 @@ dependencies = [
     "sse-starlette>=2.2",
     "pydantic-ai>=0.0.41",
     "dbos>=2.13",
+    "mcp>=1.26.0",
 ]
 
 [dependency-groups]
@@ -39,6 +40,9 @@ ignore = ["E501", "B008"]
 addopts = "-q"
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = [
+    "slow: long-running process-level tests (e.g. kill harness); run with -m slow",
+]
 
 [tool.pyright]
 typeCheckingMode = "standard"

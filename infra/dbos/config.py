@@ -23,8 +23,7 @@ def build_dbos_config(settings: Settings) -> DBOSConfig:
         raise DBOSConfigError("DBOS_SYSTEM_DATABASE_URL is required")
     if "+asyncpg" in sys_url:
         raise DBOSConfigError(
-            "DBOS system DB URL must be a plain psycopg URL (no +asyncpg): "
-            f"{sys_url!r}"
+            f"DBOS system DB URL must be a plain psycopg URL (no +asyncpg): {sys_url!r}"
         )
     return DBOSConfig(
         name="qyrox",

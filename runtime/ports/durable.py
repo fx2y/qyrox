@@ -22,8 +22,6 @@ class DurableRunner(Protocol):
         """Replay run from step N using live I/O (DBOS fork_workflow)."""
         ...
 
-    async def fork(
-        self, source_run_id: str, from_step: int, new_run_id: str
-    ) -> RunOutput | Err:
+    async def fork(self, source_run_id: str, from_step: int, new_run_id: str) -> RunOutput | Err:
         """Fork source run from step N into new_run_id with live I/O."""
         ...

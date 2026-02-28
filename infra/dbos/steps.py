@@ -39,6 +39,7 @@ from runtime.execution.freeze import call_key as _call_key
 
 # ─── helpers ──────────────────────────────────────────────────────────────────
 
+
 def _ts() -> float:
     return time.time()
 
@@ -48,15 +49,11 @@ def _pack_step_input(kind: StepKind, data: dict) -> dict:
 
 
 def _pack_step_output(data: dict, err: Err | None = None) -> dict:
-    return pack_contract(
-        pack_stored(STEP_SPEC_ID, STEP_SPEC_V, StepOutput(data=data, err=err))
-    )
+    return pack_contract(pack_stored(STEP_SPEC_ID, STEP_SPEC_V, StepOutput(data=data, err=err)))
 
 
 async def _next_seq(session, run_id: str) -> int:
-    result = await session.execute(
-        select(func.max(EventRow.seq)).where(EventRow.run_id == run_id)
-    )
+    result = await session.execute(select(func.max(EventRow.seq)).where(EventRow.run_id == run_id))
     max_seq = result.scalar_one_or_none()
     return 0 if max_seq is None else max_seq + 1
 
@@ -75,14 +72,13 @@ async def _append_event_row(session, run_id: str, ev_type: str, payload: dict) -
 
 # ─── run lifecycle steps ───────────────────────────────────────────────────────
 
+
 @DBOS.step()
 async def step_set_run_running(run_id: str) -> None:
     """Mark run RUNNING + append run.started event. Idempotent via ON CONFLICT DO NOTHING."""
     async with _ctx.session_ctx() as s:
         await s.execute(
-            update(RunRow)
-            .where(RunRow.run_id == run_id)
-            .values(status=RunStatus.RUNNING)
+            update(RunRow).where(RunRow.run_id == run_id).values(status=RunStatus.RUNNING)
         )
         await _append_event_row(s, run_id, "run.started", {"status": "RUNNING"})
 
@@ -91,15 +87,12 @@ async def step_set_run_running(run_id: str) -> None:
 async def step_set_run_terminal(run_id: str, status: str, ev_type: str) -> None:
     """Set terminal run status + append terminal event. Idempotent via ON CONFLICT DO NOTHING."""
     async with _ctx.session_ctx() as s:
-        await s.execute(
-            update(RunRow)
-            .where(RunRow.run_id == run_id)
-            .values(status=status)
-        )
+        await s.execute(update(RunRow).where(RunRow.run_id == run_id).values(status=status))
         await _append_event_row(s, run_id, ev_type, {"status": status})
 
 
 # ─── step ledger steps ─────────────────────────────────────────────────────────
+
 
 @DBOS.step()
 async def step_record_normalize(run_id: str, step_idx: int, user_text: str) -> str:
@@ -119,9 +112,7 @@ async def step_record_normalize(run_id: str, step_idx: int, user_text: str) -> s
             .on_conflict_do_nothing()
         )
         await s.execute(stmt)
-        await _append_event_row(
-            s, run_id, "step.done", {"step_idx": step_idx, "kind": "normalize"}
-        )
+        await _append_event_row(s, run_id, "step.done", {"step_idx": step_idx, "kind": "normalize"})
     return user_text
 
 
@@ -148,12 +139,11 @@ async def step_record_finalize(run_id: str, step_idx: int, result_json: str) -> 
             .on_conflict_do_nothing()
         )
         await s.execute(stmt)
-        await _append_event_row(
-            s, run_id, "step.done", {"step_idx": step_idx, "kind": "finalize"}
-        )
+        await _append_event_row(s, run_id, "step.done", {"step_idx": step_idx, "kind": "finalize"})
 
 
 # ─── model call step ───────────────────────────────────────────────────────────
+
 
 @DBOS.step()
 async def step_model_call(
@@ -265,9 +255,11 @@ async def step_model_call(
         )
 
         # Store freeze cache
-        freeze_env = pack_stored(IO_FREEZE_ID, IO_FREEZE_V, StoredEnvelope(
-            schema_id="model_result", schema_v=1, body=result_dict
-        ))
+        freeze_env = pack_stored(
+            IO_FREEZE_ID,
+            IO_FREEZE_V,
+            StoredEnvelope(schema_id="model_result", schema_v=1, body=result_dict),
+        )
         stmt2 = (
             pg_insert(IoFreezeRow)
             .values(
@@ -289,6 +281,7 @@ async def step_model_call(
 
 # ─── tool call step ────────────────────────────────────────────────────────────
 
+
 @DBOS.step()
 async def step_record_tool_call(
     run_id: str,
@@ -302,7 +295,6 @@ async def step_record_tool_call(
     in_dict = json.loads(in_payload)
     out_dict = json.loads(out_payload) if out_payload else None
     err = parse_contract(Err, json.loads(err_json)) if err_json else None
-
 
     record = ToolCallRecord(
         run_id=run_id,
@@ -340,6 +332,4 @@ async def step_record_tool_call(
                 meta=pack_contract(meta_env),
             )
         )
-        await _append_event_row(
-            s, run_id, "step.done", {"step_idx": step_idx, "kind": "tool_call"}
-        )
+        await _append_event_row(s, run_id, "step.done", {"step_idx": step_idx, "kind": "tool_call"})

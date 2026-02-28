@@ -52,6 +52,7 @@ def _make_app(durable_runner, session_factory):
 @pytest.fixture
 def session_factory(db_engine):
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
     return async_sessionmaker(db_engine, expire_on_commit=False, class_=AsyncSession)
 
 

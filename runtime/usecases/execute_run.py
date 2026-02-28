@@ -179,14 +179,10 @@ async def execute_run(
         tc_err_val = tc.err
         tc_in = _make_step_input(StepKind.TOOL_CALL, {"tool_id": tc.tool_id})
         tc_out = _make_step_output(tc_data, tc_err_val)
-        tc_idx = await _append_step_or_err(
-            step_store, run_id, StepKind.TOOL_CALL, tc_in, tc_out
-        )
+        tc_idx = await _append_step_or_err(step_store, run_id, StepKind.TOOL_CALL, tc_in, tc_out)
         if isinstance(tc_idx, Err):
             return tc_idx
-        tool_audit = await _store_tool_audit(
-            artifact_store, run_id=run_id, step_idx=tc_idx, tc=tc
-        )
+        tool_audit = await _store_tool_audit(artifact_store, run_id=run_id, step_idx=tc_idx, tc=tc)
         if isinstance(tool_audit, Err):
             return tool_audit
 
@@ -197,9 +193,7 @@ async def execute_run(
         final_output_dict if isinstance(result, RunOutput) else {},
         result if isinstance(result, Err) else None,
     )
-    sf_idx = await _append_step_or_err(
-        step_store, run_id, StepKind.FINALIZE, sf_in, sf_out
-    )
+    sf_idx = await _append_step_or_err(step_store, run_id, StepKind.FINALIZE, sf_in, sf_out)
     if isinstance(sf_idx, Err):
         return sf_idx
 

@@ -17,6 +17,7 @@ from runtime.execution.plan import build_plan
 
 # ─── call_key determinism ─────────────────────────────────────────────────────
 
+
 def test_call_key_is_deterministic() -> None:
     """Same kind+args always produce same key."""
     k1 = call_key("model_call", {"user_text": "hello", "model_id": "openai:gpt-4.1-mini"})
@@ -39,6 +40,7 @@ def test_call_key_differs_for_different_kinds() -> None:
 
 # ─── pure planner ─────────────────────────────────────────────────────────────
 
+
 def test_build_plan_is_identity() -> None:
     """build_plan returns normalized RunInput; currently identity."""
     inp = RunInput(
@@ -52,6 +54,7 @@ def test_build_plan_is_identity() -> None:
 
 
 # ─── durable runner decode ─────────────────────────────────────────────────────
+
 
 def test_decode_result_run_output() -> None:
     """_decode_result maps run output JSON to RunOutput."""
@@ -79,6 +82,7 @@ def test_decode_result_err() -> None:
 
 # ─── submit_run usecase ────────────────────────────────────────────────────────
 
+
 class _FakeDurableRunner:
     def __init__(self, result: RunOutput | Err) -> None:
         self._result = result
@@ -91,9 +95,7 @@ class _FakeDurableRunner:
     async def replay(self, run_id: str, from_step: int) -> RunOutput | Err:
         return self._result
 
-    async def fork(
-        self, source_run_id: str, from_step: int, new_run_id: str
-    ) -> RunOutput | Err:
+    async def fork(self, source_run_id: str, from_step: int, new_run_id: str) -> RunOutput | Err:
         return self._result
 
 
@@ -148,6 +150,7 @@ async def test_submit_run_fails_closed_on_db_error() -> None:
 
 
 # ─── replay/fork usecases ─────────────────────────────────────────────────────
+
 
 async def test_replay_run_delegates_to_durable_runner() -> None:
     from runtime.usecases.replay_run import replay_run

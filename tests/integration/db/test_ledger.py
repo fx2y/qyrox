@@ -42,7 +42,9 @@ async def test_run_step_insert(run_repo, step_repo):
     err = await run_repo.create_run(run_id, _spec())
     assert err is None
 
-    err = await step_repo.append_step(run_id, 0, StepKind.NORMALIZE, _step_input(StepKind.NORMALIZE))
+    err = await step_repo.append_step(
+        run_id, 0, StepKind.NORMALIZE, _step_input(StepKind.NORMALIZE)
+    )
     assert err is None
 
     run = await run_repo.get_run(run_id)
@@ -100,14 +102,30 @@ async def test_step_with_output_has_ended_at(run_repo, step_repo, db_session):
     run_id = _rid()
     assert await run_repo.create_run(run_id, _spec()) is None
 
-    out_env = pack_stored(STEP_SPEC_ID, STEP_SPEC_V, StepSpec(kind=StepKind.NORMALIZE, data={"done": True}))
-    assert await step_repo.append_step(run_id, 0, StepKind.NORMALIZE, _step_input(StepKind.NORMALIZE), out_env) is None
-    assert await step_repo.append_step(run_id, 1, StepKind.MODEL_CALL, _step_input(StepKind.MODEL_CALL)) is None
+    out_env = pack_stored(
+        STEP_SPEC_ID, STEP_SPEC_V, StepSpec(kind=StepKind.NORMALIZE, data={"done": True})
+    )
+    assert (
+        await step_repo.append_step(
+            run_id, 0, StepKind.NORMALIZE, _step_input(StepKind.NORMALIZE), out_env
+        )
+        is None
+    )
+    assert (
+        await step_repo.append_step(
+            run_id, 1, StepKind.MODEL_CALL, _step_input(StepKind.MODEL_CALL)
+        )
+        is None
+    )
 
     rows = (
-        await db_session.execute(
-            select(StepRow).where(StepRow.run_id == run_id).order_by(StepRow.step_idx)
+        (
+            await db_session.execute(
+                select(StepRow).where(StepRow.run_id == run_id).order_by(StepRow.step_idx)
+            )
         )
-    ).scalars().all()
-    assert rows[0].ended_at is not None   # has output
-    assert rows[1].ended_at is None       # no output yet
+        .scalars()
+        .all()
+    )
+    assert rows[0].ended_at is not None  # has output
+    assert rows[1].ended_at is None  # no output yet

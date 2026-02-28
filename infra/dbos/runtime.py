@@ -49,9 +49,7 @@ class InfraDurableRunner:
     async def replay(self, run_id: str, from_step: int) -> RunOutput | Err:
         """Fork run from step N with live I/O (DBOS fork_workflow primitive)."""
         try:
-            handle = await asyncio.to_thread(
-                DBOS.fork_workflow, run_id, from_step
-            )
+            handle = await asyncio.to_thread(DBOS.fork_workflow, run_id, from_step)
             result_json: str = await handle.get_result()
             return _decode_result(result_json)
         except Exception as exc:
@@ -62,15 +60,11 @@ class InfraDurableRunner:
                 msg=f"replay error: {exc}",
             )
 
-    async def fork(
-        self, source_run_id: str, from_step: int, new_run_id: str
-    ) -> RunOutput | Err:
+    async def fork(self, source_run_id: str, from_step: int, new_run_id: str) -> RunOutput | Err:
         """Fork source_run_id from step N into new_run_id."""
         try:
             with SetWorkflowID(new_run_id):
-                handle = await asyncio.to_thread(
-                    DBOS.fork_workflow, source_run_id, from_step
-                )
+                handle = await asyncio.to_thread(DBOS.fork_workflow, source_run_id, from_step)
             result_json: str = await handle.get_result()
             return _decode_result(result_json)
         except Exception as exc:

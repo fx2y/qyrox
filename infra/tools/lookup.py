@@ -1,4 +1,7 @@
-"""Lookup tool adapter backed by Wikimedia search."""
+"""Lookup tool adapter backed by Wikimedia search.
+
+Core parsing functions are importable for reuse in FastMCP server (C3A.6).
+"""
 
 from __future__ import annotations
 
@@ -15,11 +18,13 @@ _USER_AGENT = "qyrox/0.1 (live lookup)"
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
-def _clean_excerpt(text: str) -> str:
+def clean_excerpt(text: str) -> str:
+    """Strip HTML tags and normalize whitespace from a Wikipedia excerpt."""
     return " ".join(unescape(_TAG_RE.sub("", text)).split())
 
 
-def _page_to_hit(page: object) -> str | None:
+def page_to_hit(page: object) -> str | None:
+    """Convert a Wikipedia page dict to a ranked text hit string, or None if invalid."""
     if not isinstance(page, dict):
         return None
     title = page.get("title")
@@ -31,19 +36,20 @@ def _page_to_hit(page: object) -> str | None:
     if isinstance(description, str) and description.strip():
         parts.append(description.strip())
     if isinstance(excerpt, str):
-        cleaned = _clean_excerpt(excerpt)
+        cleaned = clean_excerpt(excerpt)
         if cleaned:
             parts.append(cleaned)
     return " - ".join(parts)
 
 
-def _parse_hits(payload: object) -> list[str]:
+def parse_hits(payload: object) -> list[str]:
+    """Parse a Wikipedia search API response dict to a list of ranked text hits."""
     if not isinstance(payload, dict):
         return []
     pages = payload.get("pages")
     if not isinstance(pages, list):
         return []
-    return [hit for page in pages if (hit := _page_to_hit(page)) is not None]
+    return [hit for page in pages if (hit := page_to_hit(page)) is not None]
 
 
 async def _lookup_once(client: httpx.AsyncClient, q: str) -> LookupResult | Err:
@@ -66,7 +72,7 @@ async def _lookup_once(client: httpx.AsyncClient, q: str) -> LookupResult | Err:
             msg=f"wikipedia lookup transport error: {exc}",
         )
 
-    hits = _parse_hits(resp.json())
+    hits = parse_hits(resp.json())
     return LookupResult(meta=LOOKUP_OUT_META, hits=hits)
 
 

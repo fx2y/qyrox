@@ -3,6 +3,12 @@
 Wraps a pydantic_ai Agent with DBOSAgent so model/tool calls become DBOS steps
 and events are emitted to the event table via _ctx during workflow execution.
 
+PARALLEL POLICY (C2E.3):
+  Default mode is SERIAL ("sequential"). Parallel tool execution is NOT enabled
+  unless there is an explicit, tested proof that ordered emission holds.
+  Rationale: deterministic replay requires a stable event sequence. Out-of-order
+  tool side effects break checkpoint→resume equivalence.
+
 Anti-pattern: do NOT call agent.run_stream() inside a DBOS workflow.
 Use DBOSAgent.run() with sequential or parallel_ordered_events mode only.
 """
@@ -18,6 +24,10 @@ from pydantic_ai.tools import RunContext
 
 from infra.db.models import EventRow
 from infra.dbos import _ctx
+
+# Serial tool execution preserves deterministic event ordering for replay.
+# Change ONLY after golden suite proves parallel_ordered_events is equivalent.
+_PARALLEL_MODE = "sequential"
 
 
 def _make_event_handler(run_id: str):
@@ -73,5 +83,5 @@ def build_durable_agent(agent, run_id: str) -> DBOSAgent:
     return DBOSAgent(
         agent,
         event_stream_handler=_make_event_handler(run_id),
-        parallel_execution_mode="sequential",
+        parallel_execution_mode=_PARALLEL_MODE,
     )

@@ -4,42 +4,45 @@
 
 ```sh
 cp .env.example .env
-docker compose up -d
-make bootstrap
+docker compose up -d          # postgres (app DB + DBOS system DB)
+make bootstrap                 # uv sync + schema migrations
 uv run uvicorn api.main:app --reload --port 8000
 ```
 
-`.env` is loaded by bootstrap, Alembic, and the app process, so host-port remaps and provider keys do not require manual shell export.
-
-If you have a DeepSeek key instead of an OpenAI key, set `MODEL_ID=deepseek:deepseek-chat` and `DEEPSEEK_API_KEY=...` in `.env`.
+`.env` required vars:
+- `DATABASE_URL` – asyncpg URL for app pool (e.g. `postgresql+asyncpg://postgres:postgres@localhost/agent`)
+- `DBOS_SYSTEM_DATABASE_URL` – plain psycopg URL for DBOS internal pool (no `+asyncpg`)
+- `MODEL_ID` / `OPENAI_API_KEY` or `DEEPSEEK_API_KEY` for your chosen provider
 
 ### Sample run
 
 ```sh
-# POST a run (synchronous; returns DONE|ERR)
-# Requires the provider key for your chosen MODEL_ID.
-# OpenAI default: OPENAI_API_KEY=...
-# DeepSeek: MODEL_ID=deepseek:deepseek-chat and DEEPSEEK_API_KEY=...
+# POST a run (synchronous; DBOS workflow; returns DONE|ERR)
 curl -s -X POST http://localhost:8000/runs \
   -H 'Content-Type: application/json' \
   -d '{"user_text": "What is the capital of France?"}' | jq .
 
-# Fetch run status
+# Fetch run + steps
 curl -s http://localhost:8000/runs/<run_id> | jq .
 
-# Stream events (SSE)
+# Stream events (SSE; seq-based resume via Last-Event-ID)
 curl -s http://localhost:8000/runs/<run_id>/events
 
-# CLI
-python -m runtime.cli run --text "What is the capital of France?"   # prints JSONL event stream
-python -m runtime.cli tail --run-id <run_id>                        # tails /runs/{id}/events as JSONL
+# CLI (httpx-based; errors → stderr; JSONL → stdout)
+python -m runtime.cli run --text "What is the capital of France?"
+python -m runtime.cli tail --run-id <run_id>
+python -m runtime.cli get  --run-id <run_id>
+python -m runtime.cli replay --run-id <run_id> --from-step 1
+python -m runtime.cli fork   --run-id <run_id> --from-step 1
+
+# Replay from frozen I/O cache (no live provider calls)
 python -m runtime.cli replay --fixture tests/fixtures/run_golden.jsonl
 ```
 
 ## Dev gates
 
 ```sh
-make bootstrap # sync deps + ensure DB exists + run migrations
+make bootstrap # sync deps + provision DBs + run migrations
 make ci        # fmt + lint + type + test
 make fmt       # ruff format
 make lint      # ruff check
@@ -47,17 +50,40 @@ make type      # pyright
 make test      # pytest
 ```
 
-## Package layout
+## Architecture
 
+### Layer DAG
 ```
-contracts/   – versioned Pydantic contracts (pure; no deps)
-runtime/     – core logic / use-cases / CLI (imports contracts only)
-infra/       – DB adapters, model gateway, tools (imports runtime + contracts)
+contracts/   – versioned Pydantic contracts (pure; no external deps)
+runtime/     – usecases / execution / CLI (imports contracts only)
+infra/       – DB repos, model gateway, MCP adapters (imports runtime + contracts)
 api/         – FastAPI routes/deps (imports infra + runtime + contracts)
-tests/       – unit / integration / e2e / fixtures / snapshots
-alembic/     – DB migrations
 ```
+Violations fail CI AST-walk (`tests/unit/test_import_layers.py`).
+
+### Durability engine (DBOS)
+- `POST /runs` is idempotent: same `run_id` reuses the existing workflow checkpoint.
+- `run_id` is the DBOS workflow ID. Caller may supply it; route generates `uuid4()` if absent.
+- Kill -9 mid-step → DBOS resumes from last completed step on restart. No duplicate side effects (DB inserts use `ON CONFLICT DO NOTHING`).
+- Step args/returns: JSON primitives only. Steps create their own sessions via `infra.dbos._ctx`.
+- Single retry layer: `_MAX_RETRIES=0` in gateway; DBOS workflow retry handles provider failures.
+- Startup order: `register_workflows()` → `DBOS(config, fastapi=app)` → `lifespan: engine→_ctx.init()→DBOS.launch()`.
+
+### Events
+- Source of truth: append-only `event` table. Never projected from run/step rows.
+- Seq = `MAX(seq)+1` queried inside each step transaction (monotonic, stable under replay).
+- SSE resume: `Last-Event-ID` integer header → `fetch_events_after(after_seq)`.
+
+### Parallel policy
+Serial tool execution by default (`sequential` mode in `infra/dbos/agents.py`).
+Parallel mode requires a golden suite proving ordered-event equivalence first.
+
+### Contracts discipline
+- `ContractModel`: `frozen=True, extra=forbid`. All inter-layer facts use versioned contracts.
+- `StoredEnvelope {schema_id, schema_v, body}` wraps all JSONB columns.
+- `contracts/codec.py` is the only site for `model_dump`/`model_validate`. Enforced by CI AST check.
 
 ## Live tool
 
-`lookup` is now a live Wikimedia/Wikipedia search adapter. Tool rows persist the real query and returned hit list rather than synthetic placeholder text.
+`lookup` is a live Wikimedia/Wikipedia search adapter. Results are stored as `tool_call` artifact rows.
+In C3A+ the lookup core is also exposed as an internal FastMCP server.

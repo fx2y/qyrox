@@ -39,9 +39,7 @@ async def admin_replay_run(
     body: ReplayRequest,
     durable_runner: DurableRunner = Depends(get_durable_runner),
 ) -> RunCreateResponse:
-    result = await replay_run(
-        run_id, body.from_step_idx, durable_runner=durable_runner
-    )
+    result = await replay_run(run_id, body.from_step_idx, durable_runner=durable_runner)
     if isinstance(result, Err):
         raise HTTPException(status_code=500, detail=result.msg)
     return RunCreateResponse(run_id=run_id, status=RunStatus.DONE)

@@ -151,7 +151,9 @@ async def test_events_appended(run_repo, step_repo, event_repo, artifact_repo):
     assert "run.done" in types
 
 
-async def test_model_audit_artifact_created(run_repo, step_repo, event_repo, artifact_repo, db_session):
+async def test_model_audit_artifact_created(
+    run_repo, step_repo, event_repo, artifact_repo, db_session
+):
     """Model call artifact created in artifact table."""
     from sqlalchemy import select
 
@@ -168,6 +170,8 @@ async def test_model_audit_artifact_created(run_repo, step_repo, event_repo, art
     await _run(run_id, gw, run_repo, step_repo, event_repo, artifact_repo)
 
     rows = (
-        await db_session.execute(select(ArtifactRow).where(ArtifactRow.run_id == run_id))
-    ).scalars().all()
+        (await db_session.execute(select(ArtifactRow).where(ArtifactRow.run_id == run_id)))
+        .scalars()
+        .all()
+    )
     assert len(rows) >= 1  # at least model audit artifact
