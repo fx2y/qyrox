@@ -333,3 +333,66 @@ async def step_record_tool_call(
             )
         )
         await _append_event_row(s, run_id, "step.done", {"step_idx": step_idx, "kind": "tool_call"})
+
+
+# ─── MCP call step ─────────────────────────────────────────────────────────────
+
+
+@DBOS.step()
+async def step_mcp_call(
+    run_id: str,
+    step_idx: int,
+    server_name: str,
+    tool_name: str,
+    in_payload_json: str,
+    out_payload_json: str | None,
+    err_json: str | None,
+) -> None:
+    """Record an MCP tool call step row and audit artifact. Payloads are JSON strings.
+
+    Idempotent via ON CONFLICT DO NOTHING on (run_id, step_idx).
+    """
+    from contracts.mcp_call import MCP_CALL_ID, MCP_CALL_V, McpCallRecord
+
+    in_dict: dict[str, object] = json.loads(in_payload_json)
+    out_dict: dict[str, object] | None = json.loads(out_payload_json) if out_payload_json else None
+    err = parse_contract(Err, json.loads(err_json)) if err_json else None
+
+    record = McpCallRecord(
+        run_id=run_id,
+        step_idx=step_idx,
+        server_name=server_name,
+        tool_name=tool_name,
+        in_payload=in_dict,
+        out_payload=out_dict,
+        err=err,
+    )
+    meta_env = pack_stored(MCP_CALL_ID, MCP_CALL_V, record)
+    mcp_data = {"server": server_name, "tool": tool_name, "in": in_dict, "out": out_dict or {}}
+
+    async with _ctx.session_ctx() as s:
+        in_env = _pack_step_input(StepKind.MCP_CALL, {"server": server_name, "tool": tool_name})
+        out_env = _pack_step_output(mcp_data, err)
+        stmt = (
+            pg_insert(StepRow)
+            .values(
+                run_id=run_id,
+                step_idx=step_idx,
+                kind=StepKind.MCP_CALL,
+                input=in_env,
+                output=out_env,
+            )
+            .on_conflict_do_nothing()
+        )
+        await s.execute(stmt)
+
+        artifact_id = str(uuid.uuid4())
+        s.add(
+            ArtifactRow(
+                artifact_id=artifact_id,
+                run_id=run_id,
+                blob_uri=f"inline:{artifact_id}",
+                meta=pack_contract(meta_env),
+            )
+        )
+        await _append_event_row(s, run_id, "step.done", {"step_idx": step_idx, "kind": "mcp_call"})

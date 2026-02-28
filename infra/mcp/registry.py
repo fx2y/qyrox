@@ -157,3 +157,26 @@ class ToolRegistryCache:
         stale = [k for k in self._validators if k.startswith(prefix)]
         for k in stale:
             del self._validators[k]
+
+    async def refresh_if_changed(
+        self,
+        session: object,
+        server: str,
+        prev_hash: str | None,
+    ) -> tuple[list[ToolRow] | None, str]:
+        """Poll tools/list; update cache only if hash changed.
+
+        Returns (new_rows, new_hash) if changed; (None, prev_hash) if unchanged.
+        session: an initialized MCP ClientSession.
+        """
+        from infra.mcp.client import list_tools as _list_tools
+
+        rows_or_err = await _list_tools(session, server)  # type: ignore[arg-type]
+        if isinstance(rows_or_err, ToolErr):
+            # On error keep existing cache; return sentinel
+            return None, prev_hash or ""
+        rows: list[ToolRow] = rows_or_err
+        new_hash = self.put(server, rows)
+        if new_hash == prev_hash:
+            return None, prev_hash or new_hash
+        return rows, new_hash

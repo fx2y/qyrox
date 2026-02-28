@@ -524,6 +524,7 @@
           "normalize",
           "model_call",
           "tool_call",
+          "mcp_call",
           "finalize"
         ],
         "title": "StepKind"

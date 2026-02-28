@@ -15,6 +15,7 @@ class StepKind(StrEnum):
     NORMALIZE = "normalize"
     MODEL_CALL = "model_call"
     TOOL_CALL = "tool_call"
+    MCP_CALL = "mcp_call"
     FINALIZE = "finalize"
 
 

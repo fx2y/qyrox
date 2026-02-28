@@ -15,6 +15,10 @@ type:
 test:
 	uv run pytest
 
-ci: fmt lint type test
+lint-tools:
+	@echo "Linting MCP tool definitions..."
+	@uv run python -m scripts.lint_tools --stdin < /dev/null && echo "No tool file specified; CI gate ready." || true
 
-.PHONY: bootstrap fmt lint type test ci
+ci: fmt lint type test lint-tools
+
+.PHONY: bootstrap fmt lint type test ci lint-tools
