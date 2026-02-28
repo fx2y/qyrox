@@ -15,12 +15,24 @@ def test_contracts_importable() -> None:
 
 
 def test_runtime_importable() -> None:
-    import runtime  # noqa: F401
+    import runtime
+    import runtime.ports.store
+    import runtime.usecases.create_run
+    import runtime.usecases.get_run
+    import runtime.usecases.list_steps  # noqa: F401
 
 
 def test_infra_importable() -> None:
-    import infra  # noqa: F401
+    import infra
+    import infra.db.engine
+    import infra.db.models
+    import infra.repos  # noqa: F401
 
 
 def test_api_importable() -> None:
-    import api  # noqa: F401
+    import api
+    import api.deps
+    import api.main
+    import api.routes.health
+    import api.routes.runs
+    import api.routes.steps  # noqa: F401
