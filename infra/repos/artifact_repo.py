@@ -2,6 +2,7 @@
 
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from contracts.base import StoredEnvelope
@@ -33,5 +34,31 @@ class ArtifactRepo:
             )
             await self._s.flush()
             return artifact_id
+        except Exception as exc:
+            return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))
+
+    async def list_artifacts(self, run_id: str) -> list[dict[str, object]] | Err:
+        """List artifact references for trace export."""
+        try:
+            rows = (
+                (
+                    await self._s.execute(
+                        select(ArtifactRow)
+                        .where(ArtifactRow.run_id == run_id)
+                        .order_by(ArtifactRow.artifact_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return [
+                {
+                    "artifact_id": row.artifact_id,
+                    "run_id": row.run_id,
+                    "blob_uri": row.blob_uri,
+                    "meta": row.meta,
+                }
+                for row in rows
+            ]
         except Exception as exc:
             return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))

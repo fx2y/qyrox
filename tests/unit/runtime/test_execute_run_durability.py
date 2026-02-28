@@ -62,6 +62,9 @@ class _StepStore:
     async def list_steps(self, run_id: str):
         return []
 
+    async def list_step_rows(self, run_id: str):
+        return []
+
 
 class _EventStore:
     def __init__(self, *, fail: bool = False) -> None:
@@ -88,6 +91,9 @@ class _ArtifactStore:
             return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg="artifact write failed")
         self.artifacts.append((run_id, blob_uri, meta))
         return f"art-{len(self.artifacts)}"
+
+    async def list_artifacts(self, run_id: str):
+        return []
 
 
 async def test_execute_run_persists_steps_and_audit() -> None:

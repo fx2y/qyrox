@@ -24,12 +24,15 @@ from contracts.agent import RunInput, RunOutput
 from contracts.base import ContractMeta
 from contracts.codec import pack_contract
 from contracts.errors import Blame, Err, Kind
+from contracts.tool_error import ToolErr
 from contracts.tool_lookup import LOOKUP_TOOL_ID, LookupResult, Query
 from runtime.ports.model import RunResult, ToolCallInfo
+from runtime.usecases.tool_plane import invoke_tool, select_tools
 
 _OUTPUT_META = ContractMeta(id="agent", v=1)
 _MAX_RETRIES = 0  # C2C: only DBOS step retry layer remains; provider retries are off
 _TOOL_CALLS: ContextVar[list[ToolCallInfo] | None] = ContextVar("_TOOL_CALLS", default=None)
+_RUN_ID: ContextVar[str | None] = ContextVar("_RUN_ID", default=None)
 
 
 class _AgentOutput(BaseModel):
@@ -79,8 +82,18 @@ def _tool_payload(contract: Query | LookupResult) -> dict[str, object]:
     return payload
 
 
-async def _run_agent(agent: Agent[None, _AgentOutput], inp: RunInput) -> _TrackedAgentRun:
+def _tool_err_to_err(err: ToolErr) -> Err:
+    return Err(
+        kind=Kind.TOOL,
+        retryable=err.retryable,
+        blame=Blame.TOOL if err.is_content_err else Blame.SYS,
+        msg=f"{err.server}:{err.tool}: {err.msg}",
+    )
+
+
+async def _run_agent(agent, inp: RunInput) -> _TrackedAgentRun:
     token = _TOOL_CALLS.set([])
+    run_id_token = _RUN_ID.set(inp.run_id)
     try:
         result = await agent.run(inp.user_text)
         tool_calls = tuple(_TOOL_CALLS.get() or [])
@@ -103,6 +116,7 @@ async def _run_agent(agent: Agent[None, _AgentOutput], inp: RunInput) -> _Tracke
             result=Err(kind=Kind.MODEL, retryable=True, blame=Blame.SYS, msg=str(exc))
         )
     finally:
+        _RUN_ID.reset(run_id_token)
         _TOOL_CALLS.reset(token)
 
 
@@ -121,6 +135,7 @@ def build_agent(
     _model = model if model is not None else model_id
     agent: Agent[None, _AgentOutput] = Agent(
         _model,  # type: ignore[arg-type]
+        name="qyrox_main_agent",
         output_type=_AgentOutput,
         retries=retries,
         instructions="You are a helpful assistant. Always provide a meaningful answer.",
@@ -133,13 +148,30 @@ def build_agent(
         return out
 
     if with_lookup:
-        from infra.tools.lookup import lookup as _lookup
+        from infra.mcp.runtime_adapters import (
+            get_local_mcp_invoker,
+            get_local_mcp_registry,
+            get_rules_router,
+        )
 
         @agent.tool_plain
         async def lookup(query: Query) -> LookupResult | Err:
-            """Look up information with a strict typed tool contract."""
-            result = await _lookup(query.q)
-            if isinstance(result, Err):
+            """Look up information via MCP route->select->invoke tool plane."""
+            run_id = _RUN_ID.get() or "run-unknown"
+            registry = get_local_mcp_registry()
+            router = get_rules_router()
+            invoker = get_local_mcp_invoker()
+            selected = await select_tools(
+                registry,
+                router,
+                run_id,
+                0,
+                query.q,
+                servers=["wiki_lookup"],
+                budget=1,
+            )
+            if isinstance(selected, ToolErr):
+                result: LookupResult | Err = _tool_err_to_err(selected)
                 _capture_tool_call(
                     ToolCallInfo(
                         tool_id=LOOKUP_TOOL_ID,
@@ -149,9 +181,47 @@ def build_agent(
                     )
                 )
                 return result
+            if not selected:
+                result = Err(
+                    kind=Kind.TOOL,
+                    retryable=False,
+                    blame=Blame.SYS,
+                    msg="lookup tool routing selected no tools",
+                )
+                _capture_tool_call(
+                    ToolCallInfo(
+                        tool_id=LOOKUP_TOOL_ID,
+                        in_meta=query.meta,
+                        in_payload=_tool_payload(query),
+                        err=result,
+                    )
+                )
+                return result
+
+            target = selected[0]
+            invoked = await invoke_tool(invoker, target.server, target.name, {"q": query.q})
+            if isinstance(invoked, ToolErr):
+                result = _tool_err_to_err(invoked)
+                _capture_tool_call(
+                    ToolCallInfo(
+                        tool_id=f"{target.server}:{target.name}",
+                        in_meta=query.meta,
+                        in_payload=_tool_payload(query),
+                        err=result,
+                    )
+                )
+                return result
+
+            hits_raw = invoked.get("hits")
+            if isinstance(hits_raw, list):
+                hits = [str(item) for item in hits_raw]
+            else:
+                text_hit = invoked.get("text")
+                hits = [str(text_hit)] if isinstance(text_hit, str) and text_hit else []
+            result = LookupResult(hits=hits)
             _capture_tool_call(
                 ToolCallInfo(
-                    tool_id=LOOKUP_TOOL_ID,
+                    tool_id=f"{target.server}:{target.name}",
                     in_meta=query.meta,
                     in_payload=_tool_payload(query),
                     out_meta=result.meta,
@@ -166,9 +236,21 @@ def build_agent(
 class PydanticAIModelGateway:
     """ModelGateway adapter: runtime calls run()/run_tracked(); all pydantic-ai types stay in infra."""
 
-    def __init__(self, model_id: str = "openai:gpt-4.1-mini", retries: int = _MAX_RETRIES) -> None:
+    def __init__(
+        self,
+        model_id: str = "openai:gpt-4.1-mini",
+        retries: int = _MAX_RETRIES,
+        *,
+        run_id: str | None = None,
+    ) -> None:
         self._model_id = model_id
-        self._agent: Agent[None, _AgentOutput] = build_agent(model_id, retries)
+        base_agent: Agent[None, _AgentOutput] = build_agent(model_id, retries)
+        if run_id is None:
+            self._agent = base_agent
+        else:
+            from infra.dbos.agents import build_durable_agent
+
+            self._agent = build_durable_agent(base_agent, run_id)  # type: ignore[assignment]
 
     async def run(self, inp: RunInput) -> RunOutput | Err:
         """Execute typed model call. Returns RunOutput or durable Err; never raises."""

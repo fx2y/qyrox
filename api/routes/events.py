@@ -44,7 +44,13 @@ async def stream_run_events(
     last_event_id = request.headers.get("Last-Event-ID")
 
     async def _gen():
-        async for chunk in gen_events(run_id, event_store, run_store, last_event_id=last_event_id):
+        async for chunk in gen_events(
+            run_id,
+            event_store,
+            run_store,
+            last_event_id=last_event_id,
+            is_disconnected=request.is_disconnected,
+        ):
             yield chunk
 
     return EventSourceResponse(_gen())

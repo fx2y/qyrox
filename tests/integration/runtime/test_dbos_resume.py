@@ -32,6 +32,10 @@ _needs_dbos = pytest.mark.skipif(
     not _DBOS_URL,
     reason="DBOS_SYSTEM_DATABASE_URL not set; skip crash harness",
 )
+_needs_harness = pytest.mark.skipif(
+    os.environ.get("RUN_DBOS_KILL_HARNESS") != "1",
+    reason="Set RUN_DBOS_KILL_HARNESS=1 to run kill -9 crash-resume harness.",
+)
 
 
 # ─── idempotency unit assertions (no kill -9 needed) ─────────────────────────
@@ -98,6 +102,7 @@ asyncio.run(main())
 
 @pytest.mark.slow
 @_needs_dbos
+@_needs_harness
 def test_kill_and_resume_produces_no_duplicate_steps(tmp_path) -> None:
     """Subprocess kill -9 mid-run; restart proves DBOS resumes at last checkpoint.
 
@@ -106,11 +111,6 @@ def test_kill_and_resume_produces_no_duplicate_steps(tmp_path) -> None:
 
     Skipped if DBOS system DB is not reachable (checked above).
     """
-    pytest.skip(
-        "Full kill -9 harness requires live DBOS system DB + uvicorn. "
-        "Run manually: DBOS_SYSTEM_DATABASE_URL=... pytest -k test_kill_and_resume -s"
-    )
-    # Leaving body here as executable specification for manual sign-off.
     script = _SLOW_WORKER.format(db_url=_DB_URL, sys_url=_DBOS_URL)
     script_path = tmp_path / "worker.py"
     script_path.write_text(script)

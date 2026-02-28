@@ -4,8 +4,9 @@ Usage:
     python -m runtime.cli run     --url <base_url> --text <user_text>
     python -m runtime.cli tail    --url <base_url> --run-id <run_id>
     python -m runtime.cli get     --url <base_url> --run-id <run_id>
-    python -m runtime.cli replay  --url <base_url> --run-id <run_id> [--from-step N]
+    python -m runtime.cli replay  --url <base_url> --run-id <run_id> [--from-step N] [--mode live|freeze]
     python -m runtime.cli fork    --url <base_url> --source-run-id <id> --from-step N [--new-run-id <id>]
+    python -m runtime.cli trace   --url <base_url> --run-id <run_id>
 
 All commands emit JSONL to stdout (one JSON object per line).
 Operator errors go to stderr; never print request tracebacks.
@@ -89,7 +90,7 @@ def cmd_get(base_url: str, run_id: str) -> int:
     return 0
 
 
-def cmd_replay(base_url: str, run_id: str, from_step: int = 0) -> int:
+def cmd_replay(base_url: str, run_id: str, from_step: int = 0, mode: str = "live") -> int:
     """POST /admin/runs/{run_id}/replay and emit result as JSONL."""
     import httpx
 
@@ -97,7 +98,7 @@ def cmd_replay(base_url: str, run_id: str, from_step: int = 0) -> int:
     try:
         resp = httpx.post(
             f"{url}/admin/runs/{run_id}/replay",
-            json={"run_id": run_id, "from_step_idx": from_step},
+            json={"run_id": run_id, "from_step_idx": from_step, "mode": mode},
             timeout=120,
         )
         resp.raise_for_status()
@@ -133,6 +134,22 @@ def cmd_fork(
     return 0
 
 
+def cmd_trace(base_url: str, run_id: str) -> int:
+    """POST /admin/runs/{run_id}/trace and emit trace URI as JSON."""
+    import httpx
+
+    url = base_url.rstrip("/")
+    try:
+        resp = httpx.post(f"{url}/admin/runs/{run_id}/trace", timeout=120)
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        return _print_http_error(f"POST /admin/runs/{run_id}/trace", exc)
+    except httpx.RequestError as exc:
+        return _print_transport_error(f"POST /admin/runs/{run_id}/trace", exc)
+    print(json.dumps(resp.json()))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="runtime.cli", description="Agent runtime CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -149,16 +166,26 @@ def main(argv: list[str] | None = None) -> None:
     p_get.add_argument("--url", default="http://localhost:8000", help="API base URL")
     p_get.add_argument("--run-id", required=True, help="Run ID")
 
-    p_replay = sub.add_parser("replay", help="Replay run from step N (live I/O)")
+    p_replay = sub.add_parser("replay", help="Replay run from step N (live or freeze mode)")
     p_replay.add_argument("--url", default="http://localhost:8000", help="API base URL")
     p_replay.add_argument("--run-id", required=True, help="Run ID to replay")
     p_replay.add_argument("--from-step", type=int, default=0, help="Step index to restart from")
+    p_replay.add_argument(
+        "--mode",
+        choices=["live", "freeze"],
+        default="live",
+        help="Replay mode: live permits external calls on cache miss; freeze forbids them.",
+    )
 
     p_fork = sub.add_parser("fork", help="Fork run from step N into new run")
     p_fork.add_argument("--url", default="http://localhost:8000", help="API base URL")
     p_fork.add_argument("--source-run-id", required=True, help="Source run ID")
     p_fork.add_argument("--from-step", type=int, required=True, help="Step index to fork from")
     p_fork.add_argument("--new-run-id", default=None, help="New run ID (auto-generated if omitted)")
+
+    p_trace = sub.add_parser("trace", help="Export run trace as JSONL artifact")
+    p_trace.add_argument("--url", default="http://localhost:8000", help="API base URL")
+    p_trace.add_argument("--run-id", required=True, help="Run ID")
 
     args = parser.parse_args(argv)
 
@@ -169,9 +196,11 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "get":
         sys.exit(cmd_get(args.url, args.run_id))
     elif args.cmd == "replay":
-        sys.exit(cmd_replay(args.url, args.run_id, args.from_step))
+        sys.exit(cmd_replay(args.url, args.run_id, args.from_step, args.mode))
     elif args.cmd == "fork":
         sys.exit(cmd_fork(args.url, args.source_run_id, args.from_step, args.new_run_id))
+    elif args.cmd == "trace":
+        sys.exit(cmd_trace(args.url, args.run_id))
 
 
 if __name__ == "__main__":

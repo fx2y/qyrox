@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from api.deps import get_settings
 from api.routes import events, health, runs, steps
 from infra.db.engine import make_engine, make_session_factory
-from infra.dbos.config import DBOSConfigError, build_dbos_config
+from infra.dbos.config import build_dbos_config
 from infra.logging import configure_logging
 from infra.settings import load_dotenv
 
@@ -69,19 +69,16 @@ def create_app() -> FastAPI:
     app.include_router(runs_admin.router)
 
     # DBOS middleware must be added before first ASGI call (Starlette constraint).
-    # Skip gracefully if config is invalid (test/dev without system DB).
-    try:
-        dbos_cfg = build_dbos_config(settings)
-        from dbos import DBOS
+    # Config errors fail fast during app construction.
+    dbos_cfg = build_dbos_config(settings)
+    from dbos import DBOS
 
-        from infra.dbos import register_workflows
+    from infra.dbos import register_workflows
 
-        # Register workflow modules BEFORE DBOS constructor (decorator-time registration)
-        register_workflows()
-        DBOS(config=dbos_cfg, fastapi=app)
-        app.state.dbos_enabled = True
-    except DBOSConfigError:
-        app.state.dbos_enabled = False
+    # Register workflow modules BEFORE DBOS constructor (decorator-time registration)
+    register_workflows()
+    DBOS(config=dbos_cfg, fastapi=app)
+    app.state.dbos_enabled = True
 
     return app
 

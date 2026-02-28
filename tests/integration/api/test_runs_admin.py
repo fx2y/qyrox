@@ -22,11 +22,13 @@ _OK_OUTPUT = RunOutput(meta=_AGENT_META, answer="test answer")
 class _FakeDurableRunner:
     def __init__(self, result: RunOutput | Err) -> None:
         self._result = result
+        self.replay_calls: list[tuple[str, int, str]] = []
 
     async def submit(self, run_id: str, inp) -> RunOutput | Err:
         return self._result
 
-    async def replay(self, run_id: str, from_step: int) -> RunOutput | Err:
+    async def replay(self, run_id: str, from_step: int, mode="live") -> RunOutput | Err:
+        self.replay_calls.append((run_id, from_step, mode))
         return self._result
 
     async def fork(self, source_run_id: str, from_step: int, new_run_id: str) -> RunOutput | Err:
@@ -97,18 +99,33 @@ async def test_admin_get_run_404_for_missing(session_factory):
 
 async def test_admin_replay_returns_202(session_factory, seeded_run):
     """POST /admin/runs/{run_id}/replay returns 202 on success."""
-    app = _make_app(_FakeDurableRunner(_OK_OUTPUT), session_factory)
+    runner = _FakeDurableRunner(_OK_OUTPUT)
+    app = _make_app(runner, session_factory)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         resp = await c.post(
             f"/admin/runs/{seeded_run}/replay",
-            json={"run_id": seeded_run, "from_step_idx": 0},
+            json={"run_id": seeded_run, "from_step_idx": 0, "mode": "freeze"},
         )
 
     assert resp.status_code == 202
+    assert runner.replay_calls == [(seeded_run, 0, "freeze")]
     body = resp.json()
     assert body["run_id"] == seeded_run
     assert body["status"] == RunStatus.DONE
+
+
+async def test_admin_replay_rejects_path_body_run_id_mismatch(session_factory, seeded_run):
+    app = _make_app(_FakeDurableRunner(_OK_OUTPUT), session_factory)
+    other = str(uuid.uuid4())
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        resp = await c.post(
+            f"/admin/runs/{seeded_run}/replay",
+            json={"run_id": other, "from_step_idx": 0},
+        )
+
+    assert resp.status_code == 422
 
 
 async def test_admin_replay_500_on_runner_err(session_factory, seeded_run):
@@ -142,3 +159,15 @@ async def test_admin_fork_returns_202(session_factory, seeded_run):
     body = resp.json()
     assert body["run_id"] == new_id
     assert body["status"] == RunStatus.DONE
+
+
+async def test_admin_trace_exports_jsonl(session_factory, seeded_run):
+    app = _make_app(_FakeDurableRunner(_OK_OUTPUT), session_factory)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        resp = await c.post(f"/admin/runs/{seeded_run}/trace")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["run_id"] == seeded_run
+    assert body["trace_uri"].startswith("file:")

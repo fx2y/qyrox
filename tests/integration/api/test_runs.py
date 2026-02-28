@@ -6,6 +6,8 @@ run_id (not id) in response body. RunCreateBody supports optional run_id.
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -29,7 +31,7 @@ class _FakeDurableRunner:
         self._idx = min(self._idx + 1, len(self._outputs) - 1)
         return result
 
-    async def replay(self, run_id: str, from_step: int) -> RunOutput | Err:
+    async def replay(self, run_id: str, from_step: int, mode="live") -> RunOutput | Err:
         return self._outputs[-1]
 
     async def fork(self, source_run_id: str, from_step: int, new_run_id: str) -> RunOutput | Err:
@@ -126,3 +128,29 @@ async def test_get_run_not_found(session_factory):
         resp = await client.get("/runs/00000000-0000-0000-0000-000000000000")
 
     assert resp.status_code == 404
+
+
+async def test_post_runs_duplicate_run_id_is_idempotent(session_factory):
+    runner = _FakeDurableRunner([RunOutput(meta=_AGENT_META, answer="ok")])
+    app = _make_app(runner, session_factory)
+    run_id = str(uuid.uuid4())
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        first = await client.post("/runs", json={"user_text": "q1", "run_id": run_id})
+        second = await client.post("/runs", json={"user_text": "q1", "run_id": run_id})
+
+    assert first.status_code == 201
+    assert second.status_code == 201
+    assert first.json()["run_id"] == run_id
+    assert second.json()["run_id"] == run_id
+
+
+async def test_post_runs_db_err_from_runner_fails_closed_500(session_factory):
+    db_err = Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg="dbos down")
+    runner = _FakeDurableRunner([db_err])
+    app = _make_app(runner, session_factory)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/runs", json={"user_text": "q"})
+
+    assert resp.status_code == 500

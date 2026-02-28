@@ -1,5 +1,7 @@
 """API transport contracts: request/response shapes for REST endpoints."""
 
+from enum import StrEnum
+
 from contracts.base import ContractModel
 from contracts.run import RunStatus
 from contracts.step import StepKind
@@ -40,11 +42,19 @@ class StepListView(ContractModel):
     steps: tuple[StepView, ...]
 
 
+class ReplayMode(StrEnum):
+    """Replay mode contract for admin replay endpoint."""
+
+    FREEZE = "freeze"
+    LIVE = "live"
+
+
 class ReplayRequest(ContractModel):
     """Request body for replay/fork operations (C2D+)."""
 
     run_id: str
     from_step_idx: int = 0  # restart from this step index
+    mode: ReplayMode = ReplayMode.LIVE
 
 
 class ForkRequest(ContractModel):
@@ -61,3 +71,10 @@ class TraceView(ContractModel):
     run_id: str
     status: RunStatus
     events: tuple[dict[str, object], ...]
+
+
+class TraceExportResponse(ContractModel):
+    """Trace export response with artifact URI."""
+
+    run_id: str
+    trace_uri: str

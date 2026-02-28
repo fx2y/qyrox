@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from time import time
 
 from contracts.codec import pack_contract
@@ -56,6 +56,7 @@ async def gen_events(
     run_store: RunStore,
     *,
     last_event_id: str | None = None,
+    is_disconnected: Callable[[], Awaitable[bool]] | None = None,
 ) -> AsyncIterator[dict[str, str]]:
     """Async generator yielding SSE-format dicts until run terminal or error.
 
@@ -65,6 +66,9 @@ async def gen_events(
     last_seq = _parse_last_event_id(last_event_id)
 
     while True:
+        if is_disconnected is not None and await is_disconnected():
+            return
+
         result = await event_store.fetch_events_after(run_id, last_seq)
         if isinstance(result, Err):
             last_seq += 1

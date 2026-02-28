@@ -13,7 +13,7 @@ dependencies = [
     "asyncpg>=0.30",
     "alembic>=1.14",
     "sse-starlette>=2.2",
-    "pydantic-ai>=0.0.41",
+    "pydantic-ai>=1,<2",
     "dbos>=2.13",
     "mcp>=1.26.0",
 ]

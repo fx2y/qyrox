@@ -16,6 +16,7 @@ from contracts.run import RunCreateResponse, RunSpec, RunStatus, RunView
 from infra.repos.run_repo import RunRepo
 from runtime.ports.durable import DurableRunner
 from runtime.usecases import get_run as uc_get_run
+from runtime.usecases import submit_run as uc_submit_run
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -38,9 +39,14 @@ async def post_runs(
         if isinstance(create_err, Err):
             raise HTTPException(status_code=500, detail=create_err.msg)
 
-    # Phase 2: Run durable workflow (run row committed; visible to workflow sessions).
+    # Phase 2: Run durable workflow through runtime usecase.
     inp = RunInput(meta=_AGENT_META, run_id=run_id, user_text=body.user_text)
-    result = await durable_runner.submit(run_id, inp)
+    result = await uc_submit_run.submit_run(
+        run_id,
+        inp,
+        durable_runner=durable_runner,
+        create=False,
+    )
 
     final_status = RunStatus.DONE if not isinstance(result, Err) else RunStatus.ERR
     if isinstance(result, Err) and result.kind == Kind.DB:
@@ -49,7 +55,9 @@ async def post_runs(
     # Phase 3: Ensure final status persisted (idempotent; workflow may have set it already).
     async with request.app.state.session_factory() as session, session.begin():
         repo = RunRepo(session)
-        await repo.set_run_status(run_id, final_status)
+        status_err = await repo.set_run_status(run_id, final_status)
+        if isinstance(status_err, Err):
+            raise HTTPException(status_code=500, detail=status_err.msg)
 
     return RunCreateResponse(run_id=run_id, status=final_status)
 

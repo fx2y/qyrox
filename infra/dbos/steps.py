@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from datetime import UTC, datetime
 
 from dbos import DBOS
 from sqlalchemy import func, select, update
@@ -52,6 +53,46 @@ def _pack_step_output(data: dict, err: Err | None = None) -> dict:
     return pack_contract(pack_stored(STEP_SPEC_ID, STEP_SPEC_V, StepOutput(data=data, err=err)))
 
 
+async def _insert_step_row(
+    session,
+    *,
+    run_id: str,
+    step_idx: int,
+    kind: StepKind,
+    input_env: dict,
+    output_env: dict | None,
+) -> None:
+    now = datetime.now(UTC)
+    stmt = (
+        pg_insert(StepRow)
+        .values(
+            run_id=run_id,
+            step_idx=step_idx,
+            kind=kind,
+            input=input_env,
+            output=output_env,
+            started_at=now,
+            ended_at=now if output_env is not None else None,
+        )
+        .on_conflict_do_nothing()
+    )
+    await session.execute(stmt)
+
+
+async def _find_existing_event_seq(session, run_id: str, ev_type: str, payload: dict) -> int | None:
+    """Return existing seq for semantically identical event (type+payload), else None."""
+    rows = (
+        (await session.execute(select(EventRow.ev).where(EventRow.run_id == run_id)))
+        .scalars()
+        .all()
+    )
+    for raw in rows:
+        existing = parse_contract(EventEnvelope, raw)
+        if existing.type == ev_type and existing.payload == payload:
+            return existing.seq
+    return None
+
+
 async def _next_seq(session, run_id: str) -> int:
     result = await session.execute(select(func.max(EventRow.seq)).where(EventRow.run_id == run_id))
     max_seq = result.scalar_one_or_none()
@@ -59,6 +100,10 @@ async def _next_seq(session, run_id: str) -> int:
 
 
 async def _append_event_row(session, run_id: str, ev_type: str, payload: dict) -> int:
+    existing_seq = await _find_existing_event_seq(session, run_id, ev_type, payload)
+    if existing_seq is not None:
+        return existing_seq
+
     seq = await _next_seq(session, run_id)
     ev = EventEnvelope(seq=seq, type=ev_type, ts=_ts(), run_id=run_id, payload=payload)
     stmt = (
@@ -100,18 +145,14 @@ async def step_record_normalize(run_id: str, step_idx: int, user_text: str) -> s
     async with _ctx.session_ctx() as s:
         in_dict = _pack_step_input(StepKind.NORMALIZE, {"user_text": user_text})
         out_dict = _pack_step_output({"user_text": user_text})
-        stmt = (
-            pg_insert(StepRow)
-            .values(
-                run_id=run_id,
-                step_idx=step_idx,
-                kind=StepKind.NORMALIZE,
-                input=in_dict,
-                output=out_dict,
-            )
-            .on_conflict_do_nothing()
+        await _insert_step_row(
+            s,
+            run_id=run_id,
+            step_idx=step_idx,
+            kind=StepKind.NORMALIZE,
+            input_env=in_dict,
+            output_env=out_dict,
         )
-        await s.execute(stmt)
         await _append_event_row(s, run_id, "step.done", {"step_idx": step_idx, "kind": "normalize"})
     return user_text
 
@@ -127,18 +168,14 @@ async def step_record_finalize(run_id: str, step_idx: int, result_json: str) -> 
             {} if is_err else result_dict,
             parse_contract(Err, result_dict) if is_err else None,
         )
-        stmt = (
-            pg_insert(StepRow)
-            .values(
-                run_id=run_id,
-                step_idx=step_idx,
-                kind=StepKind.FINALIZE,
-                input=in_dict,
-                output=out_dict,
-            )
-            .on_conflict_do_nothing()
+        await _insert_step_row(
+            s,
+            run_id=run_id,
+            step_idx=step_idx,
+            kind=StepKind.FINALIZE,
+            input_env=in_dict,
+            output_env=out_dict,
         )
-        await s.execute(stmt)
         await _append_event_row(s, run_id, "step.done", {"step_idx": step_idx, "kind": "finalize"})
 
 
@@ -192,7 +229,7 @@ async def step_model_call(
 
     _meta = ContractMeta(id=AGENT_CONTRACT_ID, v=RUN_INPUT_V)
     inp = RunInput(meta=_meta, run_id=run_id, user_text=user_text)
-    gw = PydanticAIModelGateway(model_id=model_id)
+    gw = PydanticAIModelGateway(model_id=model_id, run_id=run_id)
     run_result = await gw.run_tracked(inp)
 
     result = run_result.output
@@ -220,18 +257,14 @@ async def step_model_call(
             {"answer": result.answer} if not is_err else {},
             result if is_err else None,
         )
-        stmt = (
-            pg_insert(StepRow)
-            .values(
-                run_id=run_id,
-                step_idx=step_idx,
-                kind=StepKind.MODEL_CALL,
-                input=in_dict,
-                output=out_dict,
-            )
-            .on_conflict_do_nothing()
+        await _insert_step_row(
+            s,
+            run_id=run_id,
+            step_idx=step_idx,
+            kind=StepKind.MODEL_CALL,
+            input_env=in_dict,
+            output_env=out_dict,
         )
-        await s.execute(stmt)
 
         # Model audit artifact
         record = ModelCallRecord(
@@ -310,18 +343,14 @@ async def step_record_tool_call(
     async with _ctx.session_ctx() as s:
         in_env = _pack_step_input(StepKind.TOOL_CALL, {"tool_id": tool_id})
         out_env = _pack_step_output(tc_data, err)
-        stmt = (
-            pg_insert(StepRow)
-            .values(
-                run_id=run_id,
-                step_idx=step_idx,
-                kind=StepKind.TOOL_CALL,
-                input=in_env,
-                output=out_env,
-            )
-            .on_conflict_do_nothing()
+        await _insert_step_row(
+            s,
+            run_id=run_id,
+            step_idx=step_idx,
+            kind=StepKind.TOOL_CALL,
+            input_env=in_env,
+            output_env=out_env,
         )
-        await s.execute(stmt)
 
         artifact_id = str(uuid.uuid4())
         s.add(
@@ -373,18 +402,14 @@ async def step_mcp_call(
     async with _ctx.session_ctx() as s:
         in_env = _pack_step_input(StepKind.MCP_CALL, {"server": server_name, "tool": tool_name})
         out_env = _pack_step_output(mcp_data, err)
-        stmt = (
-            pg_insert(StepRow)
-            .values(
-                run_id=run_id,
-                step_idx=step_idx,
-                kind=StepKind.MCP_CALL,
-                input=in_env,
-                output=out_env,
-            )
-            .on_conflict_do_nothing()
+        await _insert_step_row(
+            s,
+            run_id=run_id,
+            step_idx=step_idx,
+            kind=StepKind.MCP_CALL,
+            input_env=in_env,
+            output_env=out_env,
         )
-        await s.execute(stmt)
 
         artifact_id = str(uuid.uuid4())
         s.add(

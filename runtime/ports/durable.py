@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from contracts.agent import RunInput, RunOutput
+from contracts.api import ReplayMode
 from contracts.errors import Err
 
 
@@ -18,7 +19,12 @@ class DurableRunner(Protocol):
         """Start (or reuse) a durable workflow keyed by run_id; await its result."""
         ...
 
-    async def replay(self, run_id: str, from_step: int) -> RunOutput | Err:
+    async def replay(
+        self,
+        run_id: str,
+        from_step: int,
+        mode: ReplayMode = ReplayMode.LIVE,
+    ) -> RunOutput | Err:
         """Replay run from step N using live I/O (DBOS fork_workflow)."""
         ...
 

@@ -143,6 +143,7 @@ def test_cmd_replay_calls_admin_route(monkeypatch, capsys) -> None:
 
     assert code == 0
     assert calls[0][0] == "http://localhost:8000/admin/runs/run-1/replay"
+    assert calls[0][1]["mode"] == "live"
     out = capsys.readouterr().out.strip()
     assert json.loads(out)["run_id"] == "run-1"
 
@@ -164,3 +165,20 @@ def test_cmd_fork_calls_admin_route(monkeypatch, capsys) -> None:
     assert calls[0][1]["source_run_id"] == "run-1"
     out = capsys.readouterr().out.strip()
     assert json.loads(out)["run_id"] == "run-2"
+
+
+def test_cmd_trace_calls_admin_route(monkeypatch, capsys) -> None:
+    calls: list[str] = []
+
+    def fake_post(url: str, timeout: int) -> _Response:
+        calls.append(url)
+        return _Response({"run_id": "run-1", "trace_uri": "file:.tmp/traces/run-1.jsonl"})
+
+    monkeypatch.setattr("httpx.post", fake_post)
+
+    code = cli.cmd_trace("http://localhost:8000", "run-1")
+
+    assert code == 0
+    assert calls == ["http://localhost:8000/admin/runs/run-1/trace"]
+    out = capsys.readouterr().out.strip()
+    assert json.loads(out)["trace_uri"].endswith("run-1.jsonl")

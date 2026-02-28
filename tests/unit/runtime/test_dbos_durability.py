@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 from contracts.agent import RunInput, RunOutput
+from contracts.api import ReplayMode
 from contracts.base import ContractMeta
 from contracts.errors import Blame, Err, Kind
 from contracts.run import RunStatus
@@ -92,7 +93,7 @@ class _FakeDurableRunner:
         self.submitted.append(run_id)
         return self._result
 
-    async def replay(self, run_id: str, from_step: int) -> RunOutput | Err:
+    async def replay(self, run_id: str, from_step: int, mode="live") -> RunOutput | Err:
         return self._result
 
     async def fork(self, source_run_id: str, from_step: int, new_run_id: str) -> RunOutput | Err:
@@ -149,6 +150,19 @@ async def test_submit_run_fails_closed_on_db_error() -> None:
     assert "run-y" not in runner.submitted  # never reached workflow
 
 
+async def test_submit_run_create_false_skips_store() -> None:
+    from runtime.usecases.submit_run import submit_run
+
+    _meta = ContractMeta(id="agent", v=1)
+    inp = RunInput(meta=_meta, run_id="run-z", user_text="question")
+    runner = _FakeDurableRunner(RunOutput(meta=_meta, answer="answer"))
+
+    result = await submit_run("run-z", inp, durable_runner=runner, create=False)
+
+    assert isinstance(result, RunOutput)
+    assert runner.submitted == ["run-z"]
+
+
 # ─── replay/fork usecases ─────────────────────────────────────────────────────
 
 
@@ -157,7 +171,7 @@ async def test_replay_run_delegates_to_durable_runner() -> None:
 
     _meta = ContractMeta(id="agent", v=1)
     runner = _FakeDurableRunner(RunOutput(meta=_meta, answer="replayed"))
-    result = await replay_run("run-1", 2, durable_runner=runner)
+    result = await replay_run("run-1", 2, ReplayMode.LIVE, durable_runner=runner)
     assert isinstance(result, RunOutput)
     assert result.answer == "replayed"
 

@@ -14,12 +14,19 @@ import json
 
 from dbos import DBOS
 from dbos._context import SetWorkflowID
+from sqlalchemy import select
 
 from contracts.agent import RunOutput
-from contracts.base import ContractMeta
+from contracts.api import ReplayMode
+from contracts.base import ContractMeta, StoredEnvelope
 from contracts.codec import parse_contract
 from contracts.errors import Blame, Err, Kind
+from contracts.run import RunSpec
+from contracts.step import StepKind
+from infra.db.models import IoFreezeRow, RunRow, StepRow
+from infra.dbos import _ctx
 from infra.dbos.workflows import run_workflow
+from runtime.execution.freeze import call_key
 
 
 class InfraDurableRunner:
@@ -40,21 +47,30 @@ class InfraDurableRunner:
             return _decode_result(result_json)
         except Exception as exc:
             return Err(
-                kind=Kind.MODEL,
+                kind=Kind.DB,
                 retryable=True,
                 blame=Blame.SYS,
                 msg=f"DBOS workflow error: {exc}",
             )
 
-    async def replay(self, run_id: str, from_step: int) -> RunOutput | Err:
-        """Fork run from step N with live I/O (DBOS fork_workflow primitive)."""
+    async def replay(
+        self,
+        run_id: str,
+        from_step: int,
+        mode: ReplayMode = ReplayMode.LIVE,
+    ) -> RunOutput | Err:
+        """Fork run from step N. freeze mode requires io_freeze cache coverage."""
         try:
+            if mode == ReplayMode.FREEZE:
+                freeze_err = await _ensure_freeze_cache(run_id, from_step, self._model_id)
+                if isinstance(freeze_err, Err):
+                    return freeze_err
             handle = await asyncio.to_thread(DBOS.fork_workflow, run_id, from_step)
             result_json: str = await handle.get_result()
             return _decode_result(result_json)
         except Exception as exc:
             return Err(
-                kind=Kind.MODEL,
+                kind=Kind.DB,
                 retryable=False,
                 blame=Blame.SYS,
                 msg=f"replay error: {exc}",
@@ -69,7 +85,7 @@ class InfraDurableRunner:
             return _decode_result(result_json)
         except Exception as exc:
             return Err(
-                kind=Kind.MODEL,
+                kind=Kind.DB,
                 retryable=False,
                 blame=Blame.SYS,
                 msg=f"fork error: {exc}",
@@ -82,3 +98,63 @@ def _decode_result(result_json: str) -> RunOutput | Err:
     if "kind" in d and "msg" in d:
         return parse_contract(Err, d)
     return RunOutput(meta=ContractMeta(id="agent", v=1), answer=d.get("answer", ""))
+
+
+async def _ensure_freeze_cache(run_id: str, from_step: int, model_id: str) -> None | Err:
+    """Preflight freeze replay: every replayed MODEL_CALL step must have io_freeze output."""
+    try:
+        async with _ctx.session_ctx() as session:
+            run_row = (
+                await session.execute(select(RunRow).where(RunRow.run_id == run_id))
+            ).scalar_one_or_none()
+            if run_row is None:
+                return Err(
+                    kind=Kind.DB,
+                    retryable=False,
+                    blame=Blame.SYS,
+                    msg=f"run not found: {run_id}",
+                )
+
+            run_input = parse_contract(StoredEnvelope, run_row.input)
+            spec = parse_contract(RunSpec, run_input.body)
+            key = call_key("model_call", {"user_text": spec.user_text, "model_id": model_id})
+
+            model_step_idxs = (
+                (
+                    await session.execute(
+                        select(StepRow.step_idx)
+                        .where(
+                            StepRow.run_id == run_id,
+                            StepRow.kind == StepKind.MODEL_CALL,
+                            StepRow.step_idx >= from_step,
+                        )
+                        .order_by(StepRow.step_idx)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+            for step_idx in model_step_idxs:
+                freeze_row = (
+                    await session.execute(
+                        select(IoFreezeRow.run_id).where(
+                            IoFreezeRow.run_id == run_id,
+                            IoFreezeRow.step_idx == step_idx,
+                            IoFreezeRow.call_key == key,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if freeze_row is None:
+                    return Err(
+                        kind=Kind.DB,
+                        retryable=False,
+                        blame=Blame.SYS,
+                        msg=(
+                            "freeze replay missing io_freeze output "
+                            f"for run_id={run_id} step_idx={step_idx}"
+                        ),
+                    )
+    except Exception as exc:
+        return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))
+    return None

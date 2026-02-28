@@ -32,11 +32,9 @@ curl -s http://localhost:8000/runs/<run_id>/events
 python -m runtime.cli run --text "What is the capital of France?"
 python -m runtime.cli tail --run-id <run_id>
 python -m runtime.cli get  --run-id <run_id>
-python -m runtime.cli replay --run-id <run_id> --from-step 1
-python -m runtime.cli fork   --run-id <run_id> --from-step 1
-
-# Replay from frozen I/O cache (no live provider calls)
-python -m runtime.cli replay --fixture tests/fixtures/run_golden.jsonl
+python -m runtime.cli replay --run-id <run_id> --from-step 1 --mode live
+python -m runtime.cli replay --run-id <run_id> --from-step 1 --mode freeze
+python -m runtime.cli fork   --source-run-id <run_id> --from-step 1
 ```
 
 ## Dev gates

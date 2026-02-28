@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from contracts.codec import pack_contract, pack_stored
@@ -16,18 +17,20 @@ class RunRepo:
         self._s = session
 
     async def create_run(self, run_id: str, spec: RunSpec) -> None | Err:
-        """Insert a new run row. run_id is caller-supplied (idempotency key)."""
+        """Insert a new run row. Duplicate run_id is idempotent (no-op)."""
         try:
             envelope = pack_contract(pack_stored(RUN_SPEC_ID, RUN_SPEC_V, spec))
-            self._s.add(
-                RunRow(
+            stmt = (
+                pg_insert(RunRow)
+                .values(
                     run_id=run_id,
                     status=RunStatus.PENDING,
                     created_at=datetime.now(UTC),
                     input=envelope,
                 )
+                .on_conflict_do_nothing(index_elements=[RunRow.run_id])
             )
-            await self._s.flush()
+            await self._s.execute(stmt)
         except Exception as exc:
             return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))
 

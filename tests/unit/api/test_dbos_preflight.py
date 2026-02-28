@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import pytest
+
+from api import main as api_main
 from infra.dbos.config import DBOSConfigError, build_dbos_config
 from infra.settings import Settings
 
@@ -31,3 +34,12 @@ class TestDbosPreflightOrder:
             raise AssertionError("Should have raised")
         except DBOSConfigError:
             pass
+
+    def test_create_app_fails_fast_on_bad_dbos_url(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            api_main,
+            "get_settings",
+            lambda: Settings(dbos_system_database_url="postgresql+asyncpg://u:p@host/sys"),
+        )
+        with pytest.raises(DBOSConfigError):
+            api_main.create_app()

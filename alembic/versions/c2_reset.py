@@ -14,6 +14,7 @@ Create Date: 2026-02-28
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
@@ -43,7 +44,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.Column("input", sa.JSON(), nullable=False),  # StoredEnvelope
+        sa.Column("input", postgresql.JSONB(), nullable=False),  # StoredEnvelope
     )
     op.create_index("ix_run_created_at", "run", ["created_at"])
 
@@ -53,8 +54,10 @@ def upgrade() -> None:
         sa.Column("run_id", sa.Text(), sa.ForeignKey("run.run_id"), nullable=False),
         sa.Column("step_idx", sa.Integer(), nullable=False),
         sa.Column("kind", sa.Text(), nullable=False),
-        sa.Column("input", sa.JSON(), nullable=False),  # StoredEnvelope
-        sa.Column("output", sa.JSON(), nullable=True),  # StoredEnvelope | null if in-flight
+        sa.Column("input", postgresql.JSONB(), nullable=False),  # StoredEnvelope
+        sa.Column(
+            "output", postgresql.JSONB(), nullable=True
+        ),  # StoredEnvelope | null if in-flight
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("run_id", "step_idx"),
@@ -67,7 +70,7 @@ def upgrade() -> None:
         sa.Column("run_id", sa.Text(), sa.ForeignKey("run.run_id"), nullable=False),
         sa.Column("step_idx", sa.Integer(), nullable=False),
         sa.Column("call_key", sa.Text(), nullable=False),
-        sa.Column("output", sa.JSON(), nullable=False),  # StoredEnvelope
+        sa.Column("output", postgresql.JSONB(), nullable=False),  # StoredEnvelope
         sa.PrimaryKeyConstraint("run_id", "step_idx", "call_key"),
     )
 
@@ -76,7 +79,7 @@ def upgrade() -> None:
         "event",
         sa.Column("run_id", sa.Text(), sa.ForeignKey("run.run_id"), nullable=False),
         sa.Column("seq", sa.BigInteger(), nullable=False),
-        sa.Column("ev", sa.JSON(), nullable=False),  # EventEnvelope body
+        sa.Column("ev", postgresql.JSONB(), nullable=False),  # EventEnvelope body
         sa.PrimaryKeyConstraint("run_id", "seq"),
     )
     op.create_index("ix_event_run_seq", "event", ["run_id", "seq"])
@@ -87,7 +90,9 @@ def upgrade() -> None:
         sa.Column("artifact_id", sa.Text(), primary_key=True),
         sa.Column("run_id", sa.Text(), sa.ForeignKey("run.run_id"), nullable=False),
         sa.Column("blob_uri", sa.Text(), nullable=False),
-        sa.Column("meta", sa.JSON(), nullable=False),  # StoredEnvelope describing what's stored
+        sa.Column(
+            "meta", postgresql.JSONB(), nullable=False
+        ),  # StoredEnvelope describing what's stored
     )
     op.create_index("ix_artifact_run", "artifact", ["run_id"])
 

@@ -361,6 +361,48 @@
           }
         }
       }
+    },
+    "/admin/runs/{run_id}/trace": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Admin Export Trace",
+        "operationId": "admin_export_trace_admin_runs__run_id__trace_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceExportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -424,6 +466,15 @@
         "title": "HealthResponse",
         "description": "Response body for GET /healthz."
       },
+      "ReplayMode": {
+        "type": "string",
+        "enum": [
+          "freeze",
+          "live"
+        ],
+        "title": "ReplayMode",
+        "description": "Replay mode contract for admin replay endpoint."
+      },
       "ReplayRequest": {
         "properties": {
           "run_id": {
@@ -434,6 +485,10 @@
             "type": "integer",
             "title": "From Step Idx",
             "default": 0
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ReplayMode",
+            "default": "live"
           }
         },
         "additionalProperties": false,
@@ -575,6 +630,26 @@
         ],
         "title": "StepView",
         "description": "Step summary for GET /runs/{id}/steps."
+      },
+      "TraceExportResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "trace_uri": {
+            "type": "string",
+            "title": "Trace Uri"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "trace_uri"
+        ],
+        "title": "TraceExportResponse",
+        "description": "Trace export response with artifact URI."
       },
       "ValidationError": {
         "properties": {

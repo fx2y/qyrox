@@ -70,3 +70,32 @@ class StepRepo:
             ]
         except Exception as exc:
             return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))
+
+    async def list_step_rows(self, run_id: str) -> list[dict[str, object]] | Err:
+        """Return full step facts for trace export (timing + envelopes)."""
+        try:
+            rows = (
+                (
+                    await self._s.execute(
+                        select(StepRow).where(StepRow.run_id == run_id).order_by(StepRow.step_idx)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            out: list[dict[str, object]] = []
+            for row in rows:
+                out.append(
+                    {
+                        "run_id": row.run_id,
+                        "step_idx": row.step_idx,
+                        "kind": str(row.kind),
+                        "started_at": row.started_at.isoformat() if row.started_at else None,
+                        "ended_at": row.ended_at.isoformat() if row.ended_at else None,
+                        "input": row.input,
+                        "output": row.output,
+                    }
+                )
+            return out
+        except Exception as exc:
+            return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))
