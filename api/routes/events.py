@@ -5,6 +5,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from api.deps import get_event_store, get_run_store
 from contracts.errors import Err
+from contracts.events import EventEnvelope
 from infra.repos.event_repo import EventRepo
 from infra.repos.run_repo import RunRepo
 from runtime.usecases.stream_events import gen_events
@@ -12,7 +13,20 @@ from runtime.usecases.stream_events import gen_events
 router = APIRouter(prefix="/runs", tags=["events"])
 
 
-@router.get("/{run_id}/events", response_class=EventSourceResponse)
+@router.get(
+    "/{run_id}/events",
+    response_class=EventSourceResponse,
+    responses={
+        200: {
+            "description": "SSE stream; each data frame is a JSON-encoded EventEnvelope.",
+            "content": {
+                "text/event-stream": {
+                    "schema": EventEnvelope.model_json_schema(),
+                }
+            },
+        }
+    },
+)
 async def stream_run_events(
     run_id: str,
     request: Request,

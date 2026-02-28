@@ -1,5 +1,7 @@
 """Tests: boundary codecs (parse_contract, pack_contract, safe_parse)."""
 
+import subprocess
+
 import pytest
 from pydantic import ValidationError
 
@@ -46,3 +48,23 @@ def test_safe_parse_contract_fail() -> None:
     obj, err = safe_parse_contract(_Widget, {"name": "x"})  # missing count
     assert obj is None
     assert isinstance(err, ValidationError)
+
+
+def _ast_grep(pattern: str) -> list[str]:
+    result = subprocess.run(
+        ["ast-grep", "--pattern", pattern, "contracts", "runtime", "infra", "api"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return [line for line in result.stdout.splitlines() if line.strip()]
+
+
+def test_codec_is_only_model_dump_seam() -> None:
+    matches = _ast_grep("$X.model_dump($$$ARGS)")
+    assert matches == ['contracts/codec.py:25:    return obj.model_dump(mode="json")']
+
+
+def test_codec_is_only_model_validate_seam() -> None:
+    matches = _ast_grep("$T.model_validate($$$ARGS)")
+    assert matches == ["contracts/codec.py:20:    return model_cls.model_validate(raw)"]

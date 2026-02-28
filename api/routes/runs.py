@@ -1,7 +1,6 @@
 """Run routes: POST /runs, GET /runs/{run_id}. One usecase call per handler."""
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 
 from api.deps import (
     get_blob_store,
@@ -11,8 +10,9 @@ from api.deps import (
     get_tool_store,
 )
 from contracts.agent import RunInput
+from contracts.api import RunCreateBody
 from contracts.base import ContractMeta
-from contracts.errors import Err
+from contracts.errors import Err, Kind
 from contracts.run import RunCreateResponse, RunInputEnvelope, RunStatus, RunView
 from infra.model.pydantic_ai_gateway import PydanticAIModelGateway
 from infra.repos.blob_repo import BlobRepo
@@ -27,10 +27,6 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 
 _INPUT_META = ContractMeta(id="run.input", v=1)
 _AGENT_META = ContractMeta(id="agent", v=1)
-
-
-class RunCreateBody(BaseModel):
-    user_text: str
 
 
 @router.post("", response_model=RunCreateResponse, status_code=201)
@@ -60,6 +56,9 @@ async def post_runs(
         tool_store=tool_store,
         blob_store=blob_store,
     )
+
+    if isinstance(result, Err) and result.kind == Kind.DB:
+        raise HTTPException(status_code=500, detail=result.msg)
 
     final_status = RunStatus.DONE if not isinstance(result, Err) else RunStatus.ERR
     return RunCreateResponse(id=run_id, status=final_status)

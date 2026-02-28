@@ -3,9 +3,9 @@
 ## Golden path
 
 ```sh
-uv sync
+cp .env.example .env
 docker compose up -d
-uv run alembic upgrade head
+make bootstrap
 uv run uvicorn api.main:app --reload --port 8000
 ```
 
@@ -21,17 +21,18 @@ curl -s -X POST http://localhost:8000/runs \
 curl -s http://localhost:8000/runs/<run_id> | jq .
 
 # Stream events (SSE)
-curl -s http://localhost:8000/events/<run_id>
+curl -s http://localhost:8000/runs/<run_id>/events
 
 # CLI
-python -m runtime.cli run --text "What is the capital of France?"
-python -m runtime.cli tail --run-id <run_id>
+python -m runtime.cli run --text "What is the capital of France?"   # prints JSONL event stream
+python -m runtime.cli tail --run-id <run_id>                        # tails /runs/{id}/events as JSONL
 python -m runtime.cli replay --fixture tests/fixtures/run_golden.jsonl
 ```
 
 ## Dev gates
 
 ```sh
+make bootstrap # sync deps + ensure DB exists + run migrations
 make ci        # fmt + lint + type + test
 make fmt       # ruff format
 make lint      # ruff check
@@ -49,4 +50,3 @@ api/         – FastAPI routes/deps (imports infra + runtime + contracts)
 tests/       – unit / integration / e2e / fixtures / snapshots
 alembic/     – DB migrations
 ```
-

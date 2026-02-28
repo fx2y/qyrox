@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from contracts.base import ContractMeta
+from contracts.codec import pack_contract
 from contracts.events import EVENT_CONTRACT_ID, EventEnvelope
 
 _RUN_META = ContractMeta(id="run", v=1)
@@ -38,6 +39,16 @@ class StepFacts(Protocol):
     ended_at: float | None
 
 
+def _run_terminal_ts(run: RunFacts, steps: list[StepFacts]) -> float:
+    terminal_step_ts = [s.ended_at for s in steps if s.ended_at is not None]
+    if terminal_step_ts:
+        return max(terminal_step_ts)
+    started_step_ts = [s.started_at for s in steps if s.started_at is not None]
+    if started_step_ts:
+        return max(started_step_ts)
+    return run.created_at
+
+
 def project_run_events(run: RunFacts, steps: list[StepFacts]) -> list[EventEnvelope]:
     """Return all projected events for run + steps in deterministic seq order."""
     out: list[EventEnvelope] = []
@@ -49,7 +60,7 @@ def project_run_events(run: RunFacts, steps: list[StepFacts]) -> list[EventEnvel
             ts=run.created_at,
             run_id=run.id,
             payload_meta=ContractMeta(id=EVENT_CONTRACT_ID, v=1),
-            payload={"status": run.status, "run_meta": _RUN_META.model_dump()},
+            payload={"status": run.status, "run_meta": pack_contract(_RUN_META)},
         )
     )
 
@@ -66,7 +77,7 @@ def project_run_events(run: RunFacts, steps: list[StepFacts]) -> list[EventEnvel
                     "step_id": step.id,
                     "idx": step.idx,
                     "name": step.name,
-                    "step_meta": _STEP_META.model_dump(),
+                    "step_meta": pack_contract(_STEP_META),
                 },
             )
         )
@@ -82,7 +93,7 @@ def project_run_events(run: RunFacts, steps: list[StepFacts]) -> list[EventEnvel
                         "step_id": step.id,
                         "idx": step.idx,
                         "status": step.status,
-                        "step_meta": _STEP_META.model_dump(),
+                        "step_meta": pack_contract(_STEP_META),
                     },
                 )
             )
@@ -93,10 +104,10 @@ def project_run_events(run: RunFacts, steps: list[StepFacts]) -> list[EventEnvel
             EventEnvelope(
                 seq=terminal_seq,
                 type="run.done" if run.status == "DONE" else "run.err",
-                ts=run.created_at,
+                ts=_run_terminal_ts(run, sorted_steps),
                 run_id=run.id,
                 payload_meta=ContractMeta(id=EVENT_CONTRACT_ID, v=1),
-                payload={"status": run.status, "run_meta": _RUN_META.model_dump()},
+                payload={"status": run.status, "run_meta": pack_contract(_RUN_META)},
             )
         )
 

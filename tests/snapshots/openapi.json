@@ -172,7 +172,73 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response"
+            "description": "SSE stream; each data frame is a JSON-encoded EventEnvelope.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$defs": {
+                    "ContractMeta": {
+                      "additionalProperties": false,
+                      "description": "Identifies a contract family and schema version for persistence.",
+                      "properties": {
+                        "id": {
+                          "title": "Id",
+                          "type": "string"
+                        },
+                        "v": {
+                          "title": "V",
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "v"
+                      ],
+                      "title": "ContractMeta",
+                      "type": "object"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "Typed SSE event projected from durable ledger rows.\n\nseq: monotonic integer for Last-Event-ID resume; stable across reconnects.",
+                  "properties": {
+                    "seq": {
+                      "title": "Seq",
+                      "type": "integer"
+                    },
+                    "type": {
+                      "title": "Type",
+                      "type": "string"
+                    },
+                    "ts": {
+                      "title": "Ts",
+                      "type": "number"
+                    },
+                    "run_id": {
+                      "title": "Run Id",
+                      "type": "string"
+                    },
+                    "payload_meta": {
+                      "$ref": "#/$defs/ContractMeta"
+                    },
+                    "payload": {
+                      "additionalProperties": true,
+                      "title": "Payload",
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "seq",
+                    "type",
+                    "ts",
+                    "run_id",
+                    "payload_meta",
+                    "payload"
+                  ],
+                  "title": "EventEnvelope",
+                  "type": "object"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -210,11 +276,13 @@
             "title": "Ok"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "ok"
         ],
-        "title": "HealthResponse"
+        "title": "HealthResponse",
+        "description": "Response body for GET /healthz."
       },
       "RunCreateBody": {
         "properties": {
@@ -223,11 +291,13 @@
             "title": "User Text"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "user_text"
         ],
-        "title": "RunCreateBody"
+        "title": "RunCreateBody",
+        "description": "Request body for POST /runs."
       },
       "RunCreateResponse": {
         "properties": {

@@ -13,26 +13,17 @@ import uuid
 from contracts.agent import RunInput, RunOutput
 from contracts.base import ContractMeta
 from contracts.codec import pack_contract
-from contracts.errors import Blame, Err, Kind
+from contracts.errors import Err
 from contracts.model_call import MODEL_CALL_CONTRACT_ID, MODEL_CALL_V, ModelCallRecord
 from contracts.run import RunStatus
 from contracts.step import BlobMeta, StepState, StepStatus
 from contracts.tool_call import ToolCallRecord
-from contracts.tool_lookup import (
-    LOOKUP_IN_CONTRACT_ID,
-    LOOKUP_IN_V,
-    LOOKUP_OUT_CONTRACT_ID,
-    LOOKUP_OUT_V,
-    LOOKUP_TOOL_ID,
-)
 from runtime.ports.model import ModelGateway, ToolCallInfo
 from runtime.ports.store import BlobStore, RunStore, StepStore, ToolCallStore
 from runtime.steps.finalize import finalize_output
 from runtime.steps.normalize import normalize_input
 
 _CALL_META = ContractMeta(id=MODEL_CALL_CONTRACT_ID, v=MODEL_CALL_V)
-_TOOL_IN_META = ContractMeta(id=LOOKUP_IN_CONTRACT_ID, v=LOOKUP_IN_V)
-_TOOL_OUT_META = ContractMeta(id=LOOKUP_OUT_CONTRACT_ID, v=LOOKUP_OUT_V)
 _STEP_META = ContractMeta(id="step", v=1)
 
 
@@ -60,13 +51,47 @@ def _model_step_state(result: RunOutput | Err) -> StepState:
 
 
 def _tool_step_state(tc: ToolCallInfo) -> StepState:
-    if tc.err_msg is None:
+    if tc.err is None:
         return StepState(
             meta=_STEP_META,
-            data={"tool": tc.tool_name, "in": tc.in_payload, "out": tc.out_payload or {}},
+            data={"tool": tc.tool_id, "in": tc.in_payload, "out": tc.out_payload or {}},
         )
-    err = Err(kind=Kind.TOOL, retryable=False, blame=Blame.SYS, msg=tc.err_msg)
-    return StepState(meta=_STEP_META, data={"tool": tc.tool_name}, err=err)
+    return StepState(meta=_STEP_META, data={"tool": tc.tool_id}, err=tc.err)
+
+
+async def _set_run_status(run_store: RunStore, run_id: str, status: RunStatus) -> None | Err:
+    return await run_store.set_run_status(run_id, status)
+
+
+async def _append_step(
+    step_store: StepStore,
+    run_id: str,
+    name: str,
+    state: StepState,
+    status: StepStatus,
+) -> str | Err:
+    return await _append(step_store, run_id, name, state, status)
+
+
+async def _persist_tool_call(
+    tool_store: ToolCallStore,
+    *,
+    run_id: str,
+    step_id: str,
+    tc_info: ToolCallInfo,
+) -> str | Err:
+    record = ToolCallRecord(
+        id=str(uuid.uuid4()),
+        run_id=run_id,
+        step_id=step_id,
+        tool_id=tc_info.tool_id,
+        in_meta=tc_info.in_meta,
+        in_payload=tc_info.in_payload,
+        out_meta=tc_info.out_meta,
+        out_payload=tc_info.out_payload,
+        err=tc_info.err,
+    )
+    return await tool_store.append_tool_call(record)
 
 
 async def persist_model_call(
@@ -111,15 +136,14 @@ async def execute_run(
     run.status transitions: PENDING → RUNNING → DONE | ERR.
     """
     # Mark RUNNING
-    err = await run_store.set_run_status(run_id, RunStatus.RUNNING)
+    err = await _set_run_status(run_store, run_id, RunStatus.RUNNING)
     if isinstance(err, Err):
         return err
 
     # step0: normalize_input (pure)
     normalized, s0_state = normalize_input(inp)
-    s0_res = await _append(step_store, run_id, "normalize_input", s0_state, StepStatus.DONE)
+    s0_res = await _append_step(step_store, run_id, "normalize_input", s0_state, StepStatus.DONE)
     if isinstance(s0_res, Err):
-        await run_store.set_run_status(run_id, RunStatus.ERR)
         return s0_res
 
     # step1: model_call (via gateway; captures tool calls internally)
@@ -127,49 +151,54 @@ async def execute_run(
     result = run_result.output
 
     s1_status = StepStatus.DONE if isinstance(result, RunOutput) else StepStatus.ERR
-    s1_res = await _append(step_store, run_id, "model_call", _model_step_state(result), s1_status)
-    s1_id = s1_res if isinstance(s1_res, str) else None
+    s1_res = await _append_step(
+        step_store, run_id, "model_call", _model_step_state(result), s1_status
+    )
+    if isinstance(s1_res, Err):
+        return s1_res
 
-    await persist_model_call(
+    model_blob = await persist_model_call(
         blob_store,
         run_id=run_id,
-        step_id=s1_id,
-        model_id=getattr(model_gw, "_model_id", "unknown"),
+        step_id=s1_res,
+        model_id=run_result.model_id,
         prompt=normalized.user_text,
         result=result,
+        raw_json=run_result.raw_json,
     )
+    if isinstance(model_blob, Err):
+        return model_blob
 
     # step2: tool_calls (if any - appended AFTER model call completes)
     for tc_info in run_result.tool_calls:
-        tc_status = StepStatus.DONE if tc_info.err_msg is None else StepStatus.ERR
-        tc_step_res = await _append(
+        tc_status = StepStatus.DONE if tc_info.err is None else StepStatus.ERR
+        tc_step_res = await _append_step(
             step_store, run_id, "tool_call", _tool_step_state(tc_info), tc_status
         )
-        tc_step_id = tc_step_res if isinstance(tc_step_res, str) else str(uuid.uuid4())
-
-        tc_out_meta = _TOOL_OUT_META if tc_info.out_payload else None
-        record = ToolCallRecord(
-            id=str(uuid.uuid4()),
+        if isinstance(tc_step_res, Err):
+            return tc_step_res
+        tc_record = await _persist_tool_call(
+            tool_store,
             run_id=run_id,
-            step_id=tc_step_id,
-            tool_id=LOOKUP_TOOL_ID,
-            in_meta=_TOOL_IN_META,
-            in_payload=tc_info.in_payload,
-            out_meta=tc_out_meta,
-            out_payload=tc_info.out_payload,
-            err=Err(kind=Kind.TOOL, retryable=False, blame=Blame.SYS, msg=tc_info.err_msg)
-            if tc_info.err_msg
-            else None,
+            step_id=tc_step_res,
+            tc_info=tc_info,
         )
-        await tool_store.append_tool_call(record)
+        if isinstance(tc_record, Err):
+            return tc_record
 
     # step3: finalize_output
     final_state = finalize_output(result)
     final_status = StepStatus.DONE if isinstance(result, RunOutput) else StepStatus.ERR
-    await _append(step_store, run_id, "finalize_output", final_state, final_status)
+    final_step = await _append_step(
+        step_store, run_id, "finalize_output", final_state, final_status
+    )
+    if isinstance(final_step, Err):
+        return final_step
 
     # Set terminal run status
     final_run_status = RunStatus.DONE if isinstance(result, RunOutput) else RunStatus.ERR
-    await run_store.set_run_status(run_id, final_run_status)
+    err = await _set_run_status(run_store, run_id, final_run_status)
+    if isinstance(err, Err):
+        return err
 
     return result

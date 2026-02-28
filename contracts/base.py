@@ -14,7 +14,7 @@ class ContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class ContractMeta(BaseModel):
+class ContractMeta(ContractModel):
     """Identifies a contract family and schema version for persistence."""
 
     id: str

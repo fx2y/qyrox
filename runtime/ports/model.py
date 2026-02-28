@@ -4,29 +4,34 @@ Runtime usecases depend on ModelGateway; infra adapters implement it.
 Unit tests use FakeModelGateway; production uses PydanticAIModelGateway.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Protocol
 
 from contracts.agent import RunInput, RunOutput
+from contracts.base import ContractMeta
 from contracts.errors import Err
 
 
-@dataclass
+@dataclass(frozen=True)
 class ToolCallInfo:
     """Captured tool invocation extracted from agent run messages."""
 
-    tool_name: str
+    tool_id: str
+    in_meta: ContractMeta
     in_payload: dict[str, object]
+    out_meta: ContractMeta | None = None
     out_payload: dict[str, object] | None = None
-    err_msg: str | None = None
+    err: Err | None = None
 
 
-@dataclass
+@dataclass(frozen=True)
 class RunResult:
     """Full result of a tracked model run: output + captured tool calls."""
 
     output: RunOutput | Err
-    tool_calls: list[ToolCallInfo] = field(default_factory=list)
+    model_id: str
+    raw_json: str | None = None
+    tool_calls: tuple[ToolCallInfo, ...] = ()
 
 
 class ModelGateway(Protocol):
@@ -36,4 +41,4 @@ class ModelGateway(Protocol):
 
     async def run_tracked(self, inp: RunInput) -> RunResult:
         """Run and capture tool call info for persistence. Default: no tool calls."""
-        return RunResult(output=await self.run(inp))
+        return RunResult(output=await self.run(inp), model_id="unknown")

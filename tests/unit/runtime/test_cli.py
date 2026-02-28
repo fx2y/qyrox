@@ -1,0 +1,91 @@
+"""Unit tests: CLI delegates to the HTTP API and preserves JSONL behavior."""
+
+from __future__ import annotations
+
+import json
+
+from runtime import cli
+
+
+class _Response:
+    def __init__(self, payload: dict[str, object]) -> None:
+        self._payload = payload
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> dict[str, object]:
+        return self._payload
+
+
+class _Stream:
+    def __init__(self, url: str, lines: list[str]) -> None:
+        self.url = url
+        self._lines = lines
+        self.raise_called = False
+
+    def __enter__(self) -> _Stream:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    def raise_for_status(self) -> None:
+        self.raise_called = True
+
+    def iter_lines(self):
+        yield from self._lines
+
+
+def test_cmd_run_posts_then_tails(monkeypatch) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def fake_post(url: str, json: dict[str, object], timeout: int) -> _Response:
+        calls.append((url, json["user_text"]))  # type: ignore[index]
+        return _Response({"id": "run-1", "status": "DONE"})
+
+    def fake_tail(base_url: str, run_id: str) -> int:
+        calls.append((base_url, run_id))
+        return 0
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    monkeypatch.setattr(cli, "cmd_tail", fake_tail)
+
+    code = cli.cmd_run("http://localhost:8000/", "hello")
+
+    assert code == 0
+    assert calls == [
+        ("http://localhost:8000/runs", "hello"),
+        ("http://localhost:8000", "run-1"),
+    ]
+
+
+def test_cmd_tail_uses_runs_events_route(monkeypatch, capsys) -> None:
+    seen: list[str] = []
+    stream = _Stream(
+        "http://localhost:8000/runs/run-1/events",
+        ["id: 0", "event: run.started", 'data: {"seq":0}', ""],
+    )
+
+    def fake_stream(method: str, url: str, timeout: int) -> _Stream:
+        seen.append(f"{method} {url}")
+        return stream
+
+    monkeypatch.setattr("httpx.stream", fake_stream)
+
+    code = cli.cmd_tail("http://localhost:8000/", "run-1")
+
+    assert code == 0
+    assert stream.raise_called is True
+    assert seen == ["GET http://localhost:8000/runs/run-1/events"]
+    assert capsys.readouterr().out.strip() == '{"seq":0}'
+
+
+def test_cmd_replay_rejects_non_monotonic_fixture(tmp_path, capsys) -> None:
+    fixture = tmp_path / "bad.jsonl"
+    fixture.write_text("\n".join([json.dumps({"seq": 2}), json.dumps({"seq": 1})]))
+
+    code = cli.cmd_replay(str(fixture))
+
+    assert code == 1
+    assert "non-monotonic" in capsys.readouterr().err

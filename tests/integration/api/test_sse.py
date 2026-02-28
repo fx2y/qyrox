@@ -1,95 +1,126 @@
-"""SSE integration tests: event order and resume via gen_events + EventRepo."""
+"""API SSE tests: route transport, resume, and typed error frames."""
 
-import pytest
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from httpx import ASGITransport, AsyncClient
 
 from contracts.base import ContractMeta
-from contracts.run import RunInputEnvelope, RunStatus
-from contracts.step import StepState, StepStatus
-from infra.repos.event_repo import EventRepo
-from infra.repos.run_repo import RunRepo
-from infra.repos.step_repo import StepRepo
+from contracts.errors import Blame, Err, Kind
+from contracts.events import EventEnvelope
+from contracts.run import RunStatus, RunView
 
 
-def _envelope() -> RunInputEnvelope:
-    return RunInputEnvelope(meta=ContractMeta(id="run.input", v=1), user_text="test")
+class _RunStore:
+    def __init__(self, run: RunView | None | Err) -> None:
+        self._run = run
+
+    async def get_run(self, run_id: str) -> RunView | None | Err:
+        return self._run
 
 
-def _state() -> StepState:
-    return StepState(meta=ContractMeta(id="step", v=1), data={"k": "v"})
+class _EventStore:
+    def __init__(self, result: list[EventEnvelope] | Err) -> None:
+        self._result = result
+
+    async def fetch_events_after(self, run_id: str, after_seq: int) -> list[EventEnvelope] | Err:
+        if isinstance(self._result, Err):
+            return self._result
+        return [event for event in self._result if event.seq > after_seq]
 
 
-@pytest.fixture
-def run_repo(db_session):
-    return RunRepo(db_session)
+def _done_run() -> RunView:
+    return RunView(id="run-1", status=RunStatus.DONE, input_contract_id="run.input", input_v=1)
 
 
-@pytest.fixture
-def step_repo(db_session):
-    return StepRepo(db_session)
+def _event(seq: int, type_: str) -> EventEnvelope:
+    return EventEnvelope(
+        seq=seq,
+        type=type_,
+        ts=1_000_000.0 + seq,
+        run_id="run-1",
+        payload_meta=ContractMeta(id="event", v=1),
+        payload={"seq": seq},
+    )
 
 
-@pytest.fixture
-def event_repo(db_session):
-    return EventRepo(db_session)
+def _make_app(event_store: _EventStore, run_store: _RunStore):
+    from api.deps import get_event_store, get_run_store
+    from api.main import create_app
+
+    app = create_app()
+    app.dependency_overrides[get_event_store] = lambda: event_store
+    app.dependency_overrides[get_run_store] = lambda: run_store
+    return app
 
 
-async def test_sse_order(run_repo, step_repo, event_repo):
-    """Events are projected in deterministic seq order: run.started → step.started → step.done."""
-    run_id = await run_repo.create_run(_envelope())
-    assert isinstance(run_id, str)
-
-    idx = await step_repo.next_idx(run_id)
-    await step_repo.append_step(run_id, idx, "init", _state(), StepStatus.DONE)
-    await run_repo.set_run_status(run_id, RunStatus.DONE)
-
-    events = await event_repo.fetch_events_after(run_id, -1)
-    assert not isinstance(events, list) or isinstance(events, list)
-    assert isinstance(events, list)
-
-    types = [e.type for e in events]
-    seqs = [e.seq for e in events]
-
-    assert types == ["run.started", "step.started", "step.done", "run.done"]
-    # seqs must be strictly monotonic
-    assert seqs == sorted(seqs)
-    assert len(set(seqs)) == len(seqs)
-
-
-async def test_sse_resume(run_repo, step_repo, event_repo):
-    """fetch_events_after(after_seq) returns only events with seq > after_seq."""
-    run_id = await run_repo.create_run(_envelope())
-    assert isinstance(run_id, str)
-
-    idx = await step_repo.next_idx(run_id)
-    await step_repo.append_step(run_id, idx, "s0", _state(), StepStatus.DONE)
-
-    # Get all events first
-    all_events = await event_repo.fetch_events_after(run_id, -1)
-    assert isinstance(all_events, list) and len(all_events) >= 2
-
-    # Resume after the first event
-    first_seq = all_events[0].seq
-    resumed = await event_repo.fetch_events_after(run_id, first_seq)
-    assert isinstance(resumed, list)
-    assert all(e.seq > first_seq for e in resumed)
-    assert len(resumed) == len(all_events) - 1
+async def _read_sse(client: AsyncClient, path: str, *, headers: dict[str, str] | None = None):
+    frames: list[dict[str, Any]] = []
+    async with client.stream("GET", path, headers=headers) as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        current: dict[str, str] = {}
+        async for raw_line in response.aiter_lines():
+            if not raw_line:
+                if current:
+                    frames.append(
+                        {
+                            "id": current.get("id"),
+                            "event": current.get("event"),
+                            "data": json.loads(current.get("data", "{}")),
+                        }
+                    )
+                    current = {}
+                continue
+            key, _, value = raw_line.partition(":")
+            current[key] = value.strip()
+        if current:
+            frames.append(
+                {
+                    "id": current.get("id"),
+                    "event": current.get("event"),
+                    "data": json.loads(current.get("data", "{}")),
+                }
+            )
+    return frames
 
 
-async def test_sse_no_events_before_steps(run_repo, event_repo):
-    """A fresh PENDING run yields only run.started (no step events yet)."""
-    run_id = await run_repo.create_run(_envelope())
-    assert isinstance(run_id, str)
+async def test_sse_route_streams_eventsource_frames_and_resume():
+    app = _make_app(
+        _EventStore([_event(0, "run.started"), _event(1, "run.done")]),
+        _RunStore(_done_run()),
+    )
 
-    events = await event_repo.fetch_events_after(run_id, -1)
-    assert isinstance(events, list)
-    assert len(events) == 1
-    assert events[0].type == "run.started"
-    assert events[0].seq == 0
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        frames = await _read_sse(client, "/runs/run-1/events", headers={"Last-Event-ID": "0"})
+
+    assert [frame["id"] for frame in frames] == ["1"]
+    assert [frame["event"] for frame in frames] == ["run.done"]
+    assert frames[0]["data"]["seq"] == 1
+    assert frames[0]["data"]["type"] == "run.done"
 
 
-async def test_sse_missing_run(event_repo):
-    """fetch_events_after returns Err when run_id does not exist."""
-    from contracts.errors import Err
+async def test_sse_route_returns_typed_stream_error_frame():
+    app = _make_app(
+        _EventStore(Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg="store down")),
+        _RunStore(_done_run()),
+    )
 
-    result = await event_repo.fetch_events_after("nonexistent-id", -1)
-    assert isinstance(result, Err)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        frames = await _read_sse(client, "/runs/run-1/events")
+
+    assert [frame["event"] for frame in frames] == ["stream.err"]
+    err_payload = frames[0]["data"]["payload"]["err"]
+    assert err_payload["kind"] == "db"
+    assert err_payload["msg"] == "store down"
+
+
+async def test_sse_route_returns_404_for_missing_run():
+    app = _make_app(_EventStore([]), _RunStore(None))
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/runs/run-1/events")
+
+    assert response.status_code == 404

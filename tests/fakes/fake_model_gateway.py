@@ -19,12 +19,17 @@ class FakeModelGateway:
         self,
         outputs: list[RunOutput | Err],
         tool_calls: list[list[ToolCallInfo]] | None = None,
+        *,
+        raw_json: list[str | None] | None = None,
+        model_id: str = "fake-model",
     ) -> None:
         if not outputs:
             raise ValueError("FakeModelGateway requires at least one preset output")
         self._outputs = list(outputs)
         # Per-call tool call fixtures; empty list if not provided or exhausted
         self._tool_calls: list[list[ToolCallInfo]] = tool_calls or []
+        self._raw_json: list[str | None] = raw_json or []
+        self._model_id = model_id
         self._idx = 0
         self.calls: list[RunInput] = []  # inspection
 
@@ -39,4 +44,10 @@ class FakeModelGateway:
         idx = self._idx  # capture before run() advances it
         output = await self.run(inp)
         tc = self._tool_calls[idx] if idx < len(self._tool_calls) else []
-        return RunResult(output=output, tool_calls=tc)
+        raw_json = self._raw_json[idx] if idx < len(self._raw_json) else None
+        return RunResult(
+            output=output,
+            model_id=self._model_id,
+            raw_json=raw_json,
+            tool_calls=tuple(tc),
+        )

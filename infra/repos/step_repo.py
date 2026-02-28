@@ -8,9 +8,17 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from contracts.api import StepView
+from contracts.codec import pack_contract
 from contracts.errors import Blame, Err, Kind
 from contracts.step import StepState, StepStatus
 from infra.db.models import StepRow
+
+
+def _step_times(status: StepStatus) -> tuple[float, float | None]:
+    now = time()
+    if status in {StepStatus.DONE, StepStatus.ERR}:
+        return now, now
+    return now, None
 
 
 class StepRepo:
@@ -27,6 +35,7 @@ class StepRepo:
     ) -> str | Err:
         try:
             step_id = str(uuid.uuid4())
+            started_at, ended_at = _step_times(status)
             self._s.add(
                 StepRow(
                     id=step_id,
@@ -34,12 +43,12 @@ class StepRepo:
                     idx=idx,
                     name=name,
                     status=status,
-                    started_at=time(),
-                    ended_at=None,
+                    started_at=started_at,
+                    ended_at=ended_at,
                     state_contract_id=state.meta.id,
                     state_v=state.meta.v,
                     state_json=json.dumps(state.data),
-                    err_json=json.dumps(state.err.model_dump()) if state.err else None,
+                    err_json=json.dumps(pack_contract(state.err)) if state.err else None,
                 )
             )
             await self._s.flush()

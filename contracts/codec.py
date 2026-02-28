@@ -22,7 +22,7 @@ def parse_contract[C: ContractModel](model_cls: type[C], raw: dict[str, Any]) ->
 
 def pack_contract(obj: ContractModel) -> dict[str, Any]:
     """Serialize a contract to a plain dict for DB/HTTP egress."""
-    return obj.model_dump()
+    return obj.model_dump(mode="json")
 
 
 def safe_parse_contract[C: ContractModel](

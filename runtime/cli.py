@@ -6,7 +6,7 @@ Usage:
     python -m runtime.cli replay --fixture <jsonl_path>
 
 All commands emit JSONL to stdout (one JSON object per line).
-No new execution path: run delegates to POST /runs, tail delegates to GET /events/{run_id}.
+No new execution path: run delegates to POST /runs then tails the SSE route.
 """
 
 from __future__ import annotations
@@ -18,23 +18,23 @@ from pathlib import Path
 
 
 def cmd_run(base_url: str, user_text: str) -> int:
-    """POST /runs and emit JSONL events for the resulting run."""
+    """POST /runs then tail the resulting SSE event stream as JSONL."""
     import httpx
 
     url = base_url.rstrip("/")
     resp = httpx.post(f"{url}/runs", json={"user_text": user_text}, timeout=120)
     resp.raise_for_status()
     body = resp.json()
-    print(json.dumps(body))
-    return 0
+    return cmd_tail(url, body["id"])
 
 
 def cmd_tail(base_url: str, run_id: str) -> int:
-    """Stream SSE events from GET /events/{run_id} and emit as JSONL."""
+    """Stream SSE events from GET /runs/{run_id}/events and emit as JSONL."""
     import httpx
 
     url = base_url.rstrip("/")
-    with httpx.stream("GET", f"{url}/events/{run_id}", timeout=300) as stream:
+    with httpx.stream("GET", f"{url}/runs/{run_id}/events", timeout=300) as stream:
+        stream.raise_for_status()
         for line in stream.iter_lines():
             if line.startswith("data:"):
                 data = line[5:].strip()

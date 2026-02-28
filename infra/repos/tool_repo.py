@@ -4,6 +4,7 @@ import json
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from contracts.codec import pack_contract
 from contracts.errors import Blame, Err, Kind
 from contracts.tool_call import ToolCallRecord
 from infra.db.models import ToolCallRow
@@ -27,7 +28,7 @@ class ToolCallRepo:
                     out_contract_id=record.out_meta.id if record.out_meta else None,
                     out_v=record.out_meta.v if record.out_meta else None,
                     out_json=json.dumps(record.out_payload) if record.out_payload else None,
-                    err_json=json.dumps(record.err.model_dump()) if record.err else None,
+                    err_json=json.dumps(pack_contract(record.err)) if record.err else None,
                 )
             )
             await self._s.flush()

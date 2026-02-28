@@ -1,10 +1,14 @@
 """Integration tests: model-call artifact persistence via blob store."""
 
+import json
+
 import pytest
+from sqlalchemy import select
 
 from contracts.agent import RunInput, RunOutput
 from contracts.base import ContractMeta
 from contracts.errors import Blame, Err, Kind
+from infra.db.models import BlobRow
 from infra.repos.blob_repo import BlobRepo
 from infra.repos.run_repo import RunRepo
 from infra.repos.step_repo import StepRepo
@@ -120,3 +124,34 @@ async def test_execute_run_err_is_persisted(run_repo, blob_repo, step_repo, tool
     )
     assert isinstance(result, Err)
     assert result.msg == "timeout"
+
+
+async def test_execute_run_persists_raw_model_json(
+    run_repo, blob_repo, step_repo, tool_repo, db_session
+):
+    run_id = await run_repo.create_run(_envelope())
+    assert isinstance(run_id, str)
+
+    gw = FakeModelGateway(
+        [RunOutput(meta=_META, answer="complete answer here")],
+        raw_json=['{"messages":["raw trace"]}'],
+        model_id="fake-model",
+    )
+    inp = RunInput(meta=_META, run_id=run_id, user_text="test prompt")
+
+    result = await execute_run(
+        run_id,
+        inp,
+        model_gw=gw,
+        run_store=run_repo,
+        step_store=step_repo,
+        tool_store=tool_repo,
+        blob_store=blob_repo,
+    )
+    assert isinstance(result, RunOutput)
+
+    row = (await db_session.execute(select(BlobRow).where(BlobRow.run_id == run_id))).scalar_one()
+    payload = json.loads(row.data.decode())
+    assert payload["raw_json"] == '{"messages":["raw trace"]}'
+    assert payload["model_id"] == "fake-model"
+    assert payload["parsed"]["answer"] == "complete answer here"

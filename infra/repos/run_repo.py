@@ -7,6 +7,7 @@ from time import time
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from contracts.codec import pack_contract
 from contracts.errors import Blame, Err, Kind
 from contracts.run import RunInputEnvelope, RunStatus, RunView
 from infra.db.models import RunRow
@@ -26,7 +27,9 @@ class RunRepo:
                     status=RunStatus.PENDING,
                     input_contract_id=envelope.meta.id,
                     input_v=envelope.meta.v,
-                    input_json=json.dumps({"user_text": envelope.user_text}),
+                    input_json=json.dumps(
+                        {"user_text": pack_contract(envelope)["user_text"]},
+                    ),
                 )
             )
             await self._s.flush()
@@ -36,7 +39,17 @@ class RunRepo:
 
     async def set_run_status(self, run_id: str, status: RunStatus) -> None | Err:
         try:
-            await self._s.execute(update(RunRow).where(RunRow.id == run_id).values(status=status))
+            result = await self._s.execute(
+                update(RunRow).where(RunRow.id == run_id).values(status=status)
+            )
+            rowcount = getattr(result, "rowcount", None)
+            if rowcount != 1:
+                return Err(
+                    kind=Kind.DB,
+                    retryable=False,
+                    blame=Blame.SYS,
+                    msg=f"run not found: {run_id}",
+                )
             await self._s.flush()
         except Exception as exc:
             return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))

@@ -1,11 +1,14 @@
 """Integration: ledger invariants - migration, insert, append-only, monotonic idx."""
 
 import pytest
+from sqlalchemy import select
 
 from contracts.base import ContractMeta
+from contracts.errors import Err, Kind
 from contracts.run import RunInputEnvelope, RunStatus
 from contracts.step import StepState, StepStatus
 from contracts.tool_call import ToolCallRecord
+from infra.db.models import StepRow
 from infra.repos.blob_repo import BlobRepo
 from infra.repos.run_repo import RunRepo
 from infra.repos.step_repo import StepRepo
@@ -82,6 +85,12 @@ async def test_set_run_status(run_repo):
     assert run is not None and run.status == RunStatus.RUNNING
 
 
+async def test_set_run_status_missing_run_returns_err(run_repo):
+    err = await run_repo.set_run_status("missing-run", RunStatus.RUNNING)
+    assert isinstance(err, Err)
+    assert err.kind == Kind.DB
+
+
 async def test_tool_call_insert(run_repo, step_repo, tool_repo):
     """append_tool_call links to run+step and persists in/out payloads."""
     run_id = await run_repo.create_run(_envelope())
@@ -121,3 +130,31 @@ async def test_step_repo_has_no_update(step_repo):
     """Append-only guard: StepRepo exposes no update_step method."""
     assert not hasattr(step_repo, "update_step")
     assert not hasattr(step_repo, "set_step_status")
+
+
+async def test_terminal_steps_record_ended_at(run_repo, step_repo, db_session):
+    run_id = await run_repo.create_run(_envelope())
+    assert isinstance(run_id, str)
+
+    done_step_id = await step_repo.append_step(run_id, 0, "done", _state(), StepStatus.DONE)
+    running_step_id = await step_repo.append_step(
+        run_id, 1, "running", _state(), StepStatus.RUNNING
+    )
+    assert isinstance(done_step_id, str)
+    assert isinstance(running_step_id, str)
+
+    rows = (
+        (
+            await db_session.execute(
+                select(StepRow)
+                .where(StepRow.id.in_([done_step_id, running_step_id]))
+                .order_by(StepRow.idx)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert rows[0].started_at is not None
+    assert rows[0].ended_at == rows[0].started_at
+    assert rows[1].started_at is not None
+    assert rows[1].ended_at is None

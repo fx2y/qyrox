@@ -13,20 +13,23 @@ NOTE: pydantic-ai 1.x API:
 
 from __future__ import annotations
 
-import json
+from contextvars import ContextVar
+from dataclasses import dataclass
 
 from pydantic import BaseModel
 from pydantic_ai import Agent, ModelRetry
 from pydantic_ai.exceptions import UnexpectedModelBehavior
-from pydantic_ai.messages import ModelMessage, ToolCallPart, ToolReturnPart
 
 from contracts.agent import RunInput, RunOutput
 from contracts.base import ContractMeta
+from contracts.codec import pack_contract
 from contracts.errors import Blame, Err, Kind
+from contracts.tool_lookup import LOOKUP_TOOL_ID, LookupResult, Query
 from runtime.ports.model import RunResult, ToolCallInfo
 
 _OUTPUT_META = ContractMeta(id="agent", v=1)
 _MAX_RETRIES = 2
+_TOOL_CALLS: ContextVar[list[ToolCallInfo] | None] = ContextVar("_TOOL_CALLS", default=None)
 
 
 class _AgentOutput(BaseModel):
@@ -35,25 +38,50 @@ class _AgentOutput(BaseModel):
     answer: str
 
 
-def _extract_tool_calls(messages: list[ModelMessage]) -> list[ToolCallInfo]:
-    """Extract ToolCallPart→ToolReturnPart pairs from all agent messages."""
-    by_id: dict[str, ToolCallInfo] = {}
-    for msg in messages:
-        for part in msg.parts:
-            if isinstance(part, ToolCallPart):
-                try:
-                    payload: dict[str, object] = json.loads(
-                        part.args if isinstance(part.args, str) else json.dumps(part.args)
-                    )
-                except Exception:
-                    payload = {}
-                by_id[part.tool_call_id] = ToolCallInfo(
-                    tool_name=part.tool_name,
-                    in_payload=payload,
-                )
-            elif isinstance(part, ToolReturnPart) and part.tool_call_id in by_id:
-                by_id[part.tool_call_id].out_payload = {"content": part.content}
-    return list(by_id.values())
+@dataclass
+class _TrackedAgentRun:
+    result: RunOutput | Err
+    raw_json: str | None = None
+    tool_calls: tuple[ToolCallInfo, ...] = ()
+
+
+def _capture_tool_call(info: ToolCallInfo) -> None:
+    tool_calls = _TOOL_CALLS.get()
+    if tool_calls is not None:
+        tool_calls.append(info)
+
+
+def _tool_payload(contract: Query | LookupResult) -> dict[str, object]:
+    payload = pack_contract(contract)
+    payload.pop("meta", None)
+    return payload
+
+
+async def _run_agent(agent: Agent[None, _AgentOutput], inp: RunInput) -> _TrackedAgentRun:
+    token = _TOOL_CALLS.set([])
+    try:
+        result = await agent.run(inp.user_text)
+        tool_calls = tuple(_TOOL_CALLS.get() or [])
+        return _TrackedAgentRun(
+            result=RunOutput(meta=_OUTPUT_META, answer=result.output.answer),  # type: ignore[union-attr]
+            raw_json=result.all_messages_json().decode(),
+            tool_calls=tool_calls,
+        )
+    except UnexpectedModelBehavior as exc:
+        return _TrackedAgentRun(
+            result=Err(
+                kind=Kind.MODEL,
+                retryable=False,
+                blame=Blame.MODEL,
+                msg=f"model retry budget exhausted: {exc}",
+            )
+        )
+    except Exception as exc:
+        return _TrackedAgentRun(
+            result=Err(kind=Kind.MODEL, retryable=True, blame=Blame.SYS, msg=str(exc))
+        )
+    finally:
+        _TOOL_CALLS.reset(token)
 
 
 def build_agent(
@@ -86,12 +114,29 @@ def build_agent(
         from infra.tools.lookup import lookup as _lookup
 
         @agent.tool_plain
-        async def lookup(q: str) -> str:
-            """Look up information by query string. Returns ranked result strings."""
-            result = await _lookup(q)
+        async def lookup(query: Query) -> LookupResult | Err:
+            """Look up information with a strict typed tool contract."""
+            result = await _lookup(query.q)
             if isinstance(result, Err):
-                return f"error: {result.msg}"
-            return "; ".join(result.hits)
+                _capture_tool_call(
+                    ToolCallInfo(
+                        tool_id=LOOKUP_TOOL_ID,
+                        in_meta=query.meta,
+                        in_payload=_tool_payload(query),
+                        err=result,
+                    )
+                )
+                return result
+            _capture_tool_call(
+                ToolCallInfo(
+                    tool_id=LOOKUP_TOOL_ID,
+                    in_meta=query.meta,
+                    in_payload=_tool_payload(query),
+                    out_meta=result.meta,
+                    out_payload=_tool_payload(result),
+                )
+            )
+            return result
 
     return agent
 
@@ -105,49 +150,19 @@ class PydanticAIModelGateway:
 
     async def run(self, inp: RunInput) -> RunOutput | Err:
         """Execute typed model call. Returns RunOutput or durable Err; never raises."""
-        try:
-            result = await self._agent.run(inp.user_text)
-            return RunOutput(meta=_OUTPUT_META, answer=result.output.answer)  # type: ignore[union-attr]
-        except UnexpectedModelBehavior as exc:
-            return Err(
-                kind=Kind.MODEL,
-                retryable=False,
-                blame=Blame.MODEL,
-                msg=f"model retry budget exhausted: {exc}",
-            )
-        except Exception as exc:
-            return Err(kind=Kind.MODEL, retryable=True, blame=Blame.SYS, msg=str(exc))
+        return (await _run_agent(self._agent, inp)).result
 
     async def run_tracked(self, inp: RunInput) -> RunResult:
         """Run and capture tool call records from agent messages for step persistence."""
-        try:
-            result = await self._agent.run(inp.user_text)
-            tool_calls = _extract_tool_calls(result.all_messages())
-            output = RunOutput(meta=_OUTPUT_META, answer=result.output.answer)  # type: ignore[union-attr]
-            return RunResult(output=output, tool_calls=tool_calls)
-        except UnexpectedModelBehavior as exc:
-            err = Err(
-                kind=Kind.MODEL,
-                retryable=False,
-                blame=Blame.MODEL,
-                msg=f"model retry budget exhausted: {exc}",
-            )
-            return RunResult(output=err)
-        except Exception as exc:
-            return RunResult(
-                output=Err(kind=Kind.MODEL, retryable=True, blame=Blame.SYS, msg=str(exc))
-            )
+        tracked = await _run_agent(self._agent, inp)
+        return RunResult(
+            output=tracked.result,
+            model_id=self._model_id,
+            raw_json=tracked.raw_json,
+            tool_calls=tracked.tool_calls,
+        )
 
     async def run_with_capture(self, inp: RunInput) -> tuple[RunOutput | Err, str | None]:
         """Run and capture raw messages JSON for audit. Returns (result, raw_json_str | None)."""
-        try:
-            result = await self._agent.run(inp.user_text)
-            raw = result.all_messages_json().decode()
-            return RunOutput(meta=_OUTPUT_META, answer=result.output.answer), raw  # type: ignore[union-attr]
-        except UnexpectedModelBehavior as exc:
-            return (
-                Err(kind=Kind.MODEL, retryable=False, blame=Blame.MODEL, msg=str(exc)),
-                None,
-            )
-        except Exception as exc:
-            return Err(kind=Kind.MODEL, retryable=True, blame=Blame.SYS, msg=str(exc)), None
+        tracked = await _run_agent(self._agent, inp)
+        return tracked.result, tracked.raw_json

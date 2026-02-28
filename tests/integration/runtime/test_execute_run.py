@@ -1,12 +1,15 @@
 """Integration tests: full execute_run pipeline - step ordering, tool_call, ERR path."""
 
 import pytest
+from sqlalchemy import select
 
 from contracts.agent import RunInput, RunOutput
 from contracts.base import ContractMeta
 from contracts.errors import Blame, Err, Kind
 from contracts.run import RunStatus
 from contracts.step import StepStatus
+from contracts.tool_lookup import LOOKUP_IN_META, LOOKUP_OUT_META
+from infra.db.models import ToolCallRow
 from infra.repos.blob_repo import BlobRepo
 from infra.repos.run_repo import RunRepo
 from infra.repos.step_repo import StepRepo
@@ -113,14 +116,16 @@ async def test_err_path_step_order(run_repo, step_repo, tool_repo, blob_repo):
     assert run_view is not None and run_view.status == RunStatus.ERR
 
 
-async def test_tool_call_persisted(run_repo, step_repo, tool_repo, blob_repo):
+async def test_tool_call_persisted(run_repo, step_repo, tool_repo, blob_repo, db_session):
     """Tool calls are appended as step2 + tool_call rows when model uses lookup."""
     run_id = await run_repo.create_run(_envelope())
 
     tc = ToolCallInfo(
-        tool_name="lookup",
+        tool_id="lookup",
+        in_meta=LOOKUP_IN_META,
         in_payload={"q": "test query"},
-        out_payload={"content": "Result for: test query"},
+        out_meta=LOOKUP_OUT_META,
+        out_payload={"hits": ["Result for: test query"]},
     )
     gw = FakeModelGateway(
         [RunOutput(meta=_AGENT_META, answer="answer with lookup")],
@@ -136,6 +141,13 @@ async def test_tool_call_persisted(run_repo, step_repo, tool_repo, blob_repo):
     assert "tool_call" in names
     # step order: normalize, model_call, tool_call, finalize
     assert names == ["normalize_input", "model_call", "tool_call", "finalize_output"]
+    row = (
+        await db_session.execute(select(ToolCallRow).where(ToolCallRow.run_id == run_id))
+    ).scalar_one()
+    assert row.in_contract_id == LOOKUP_IN_META.id
+    assert row.out_contract_id == LOOKUP_OUT_META.id
+    assert row.in_json == '{"q": "test query"}'
+    assert row.out_json == '{"hits": ["Result for: test query"]}'
 
 
 async def test_model_call_blob_persisted(run_repo, step_repo, tool_repo, blob_repo):

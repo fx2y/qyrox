@@ -1,13 +1,10 @@
 """Health route: GET /healthz — no DB; no deps."""
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+
+from contracts.api import HealthResponse
 
 router = APIRouter(tags=["health"])
-
-
-class HealthResponse(BaseModel):
-    ok: bool
 
 
 @router.get("/healthz", response_model=HealthResponse)

@@ -8,14 +8,14 @@
 ## Quick Start (5 min)
 
 ```bash
-# 1. Install Python dependencies (frozen lockfile; deterministic)
-uv sync --frozen
+# 1. Create local env file
+cp .env.example .env
 
 # 2. Start PostgreSQL (or ensure remote is running)
 docker compose up -d
 
-# 3. Apply database migrations
-uv run alembic upgrade head
+# 3. Install deps + create DB if missing + apply migrations
+make bootstrap
 
 # 4. Start API server (reload mode for development)
 uv run uvicorn api.main:app --reload --port 8000
@@ -56,6 +56,7 @@ make test     # pytest (64 tests)
 
 `.env` file (auto-created; edit as needed):
 ```
+POSTGRES_PORT=5432
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/agent
 # MODEL_ID=openai:gpt-4-turbo  # optional; defaults to gpt-4.1-mini
 # OPENAI_API_KEY=sk-...        # required only if using real model
@@ -82,6 +83,7 @@ uv run alembic upgrade head
 
 **"psycopg" connection error:**
 - Ensure postgres is running: `docker compose ps`
+- If `5432` is occupied, set `POSTGRES_PORT=<free_port>` in `.env` and update `DATABASE_URL` to the same host port
 - Check DATABASE_URL in .env matches actual postgres
 
 **"module not found" errors:**
@@ -91,4 +93,3 @@ uv run alembic upgrade head
 **Tests hang or fail:**
 - Ensure postgres is responsive: `psql postgresql://postgres:postgres@localhost:5432/agent`
 - Check all migrations applied: `uv run alembic current`
-

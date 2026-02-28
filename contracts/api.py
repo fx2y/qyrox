@@ -5,6 +5,18 @@ from contracts.run import RunStatus
 from contracts.step import StepStatus
 
 
+class RunCreateBody(ContractModel):
+    """Request body for POST /runs."""
+
+    user_text: str
+
+
+class HealthResponse(ContractModel):
+    """Response body for GET /healthz."""
+
+    ok: bool
+
+
 class RunListItem(ContractModel):
     """Minimal run summary for list responses."""
 
