@@ -17,7 +17,7 @@ from typing import Any, Protocol
 from contracts.codec import pack_contract
 from contracts.events import NODE_EVENT_ID, NODE_EVENT_V, NodeEvent
 from contracts.execution import ExecCtx
-from contracts.plan_ir import NodeKind, NodeRef, PlanIR, PlanNode
+from contracts.plan_ir import NodeRef, PlanIR, PlanNode
 from runtime.execution.freeze import call_key, maybe_frozen
 from runtime.execution.plan import topo_sort
 

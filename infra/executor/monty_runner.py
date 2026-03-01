@@ -30,7 +30,6 @@ from contracts.execution import (
 from contracts.plan_ir import NodeRef, PlanIR
 from infra.executor.host_funcs import HOST_FUNCS, call_host
 
-
 # Safe builtins: no open/exec/import/eval/__import__ access
 _SAFE_BUILTINS: dict[str, object] = {
     "print": print,
@@ -227,7 +226,7 @@ class MontyExecutor:
 
         try:
             compiled = compile(wrapped, f"<monty:{run_id}:{node_id_str}>", "exec")
-            exec(compiled, ns)  # noqa: S102
+            exec(compiled, ns)
             await ns["__monty_exec__"]()
             return None
         except SyntaxError as exc:

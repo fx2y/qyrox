@@ -2,8 +2,8 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, Text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, Text
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -56,3 +56,16 @@ class ArtifactRow(Base):
     run_id: Mapped[str] = mapped_column(Text, ForeignKey("run.run_id"), nullable=False)
     blob_uri: Mapped[str] = mapped_column(Text, nullable=False)
     meta: Mapped[dict] = mapped_column(JSONB, nullable=False)  # StoredEnvelope
+
+
+class ChunkIndexRow(Base):
+    """C5B: document chunk summary index for deterministic tsvector-ranked retrieval."""
+
+    __tablename__ = "chunk_index"
+    __table_args__ = (Index("chunk_index_tsv_idx", "summary_tsv", postgresql_using="gin"),)
+
+    doc_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    chunk_sha: Mapped[str] = mapped_column(Text, primary_key=True)  # ChunkRef.sha (dedup key)
+    chunk_ref: Mapped[dict] = mapped_column(JSONB, nullable=False)  # packed ChunkRef
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    summary_tsv: Mapped[object] = mapped_column(TSVECTOR, nullable=False)

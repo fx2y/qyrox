@@ -444,7 +444,14 @@ async def step_code_exec(
 
     Idempotent via ON CONFLICT DO NOTHING on (run_id, step_idx).
     """
-    from contracts.execution import CODE_PLAN_ID, CODE_PLAN_V, EXEC_RESULT_ID, EXEC_RESULT_V, CodePlan, ExecResult
+    from contracts.execution import (
+        CODE_PLAN_ID,
+        CODE_PLAN_V,
+        EXEC_RESULT_ID,
+        EXEC_RESULT_V,
+        CodePlan,
+        ExecResult,
+    )
 
     code_plan = parse_contract(CodePlan, json.loads(code_json))
     exec_result = parse_contract(ExecResult, json.loads(result_json))

@@ -36,6 +36,7 @@ class Budget(ContractModel):
     tool_calls: int = 0
     bytes: int = 0
     depth: int = 0
+    subcalls: int = 0  # C5: max RLM subcall iterations
 
 
 class BudgetExceeded(ContractModel):
@@ -65,6 +66,7 @@ class Usage(ContractModel):
     tool_bytes: int = 0
     steps: int = 0
     depth: int = 0
+    subcalls: int = 0  # C5: RLM subcall count
 
 
 class ExecCtx(ContractModel):

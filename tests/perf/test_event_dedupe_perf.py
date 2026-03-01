@@ -10,10 +10,8 @@ validating that only filtered queries are issued (not full table scans).
 from __future__ import annotations
 
 import time
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
 
 # ─── mock session helpers ─────────────────────────────────────────────────────
 
@@ -50,7 +48,7 @@ def _get_fn():
     import importlib
 
     mod = importlib.import_module("infra.dbos.steps")
-    return getattr(mod, "_find_existing_event_seq")
+    return mod._find_existing_event_seq
 
 
 # ─── tests ────────────────────────────────────────────────────────────────────
@@ -104,7 +102,6 @@ class TestEventDedupeHotPath:
     @pytest.mark.asyncio
     async def test_query_contains_jsonb_containment_operator(self):
         """Validate the SQL statement uses JSONB @> operator (not a Python-filtered scan)."""
-        from sqlalchemy import inspect as sa_inspect
 
         fn = _get_fn()
         session = _TrackingSession(seq_return=None)

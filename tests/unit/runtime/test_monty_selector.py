@@ -12,7 +12,6 @@ from contracts.errors import Err
 from contracts.execution import ExecCtx, ExecResult
 from contracts.plan_ir import PlanIR, PlanNode, node_id
 
-
 # ─── Fakes (shared with ptc_runner tests) ─────────────────────────────────────
 
 

@@ -16,10 +16,8 @@ import json
 
 import pytest
 
-from contracts.errors import Err
 from contracts.execution import ExecCtx
 from contracts.plan_ir import PlanIR, PlanNode, node_id
-
 
 # ─── C4D.2.a: freeze key collision-resistance ─────────────────────────────────
 
@@ -186,8 +184,8 @@ async def test_run_plan_emits_node_events() -> None:
 @pytest.mark.asyncio
 async def test_run_plan_deterministic_output() -> None:
     """Same plan + same runner → identical output dict on repeated runs."""
-    from runtime.execution.runner import run_plan
     from contracts.plan_ir import NodeRef
+    from runtime.execution.runner import run_plan
 
     nid = node_id("model", (), {"user_text": "test"})
     node = PlanNode(id=nid, kind="model", deps=(), payload={"user_text": "test"})
