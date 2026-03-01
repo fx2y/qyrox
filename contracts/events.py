@@ -4,10 +4,15 @@ Events are appended directly to the event table (not projected from rows).
 seq is monotonic per-run; used as SSE Last-Event-ID.
 """
 
+from typing import Literal
+
 from contracts.base import ContractModel
 
 EVENT_SCHEMA_ID = "event.envelope"
 EVENT_SCHEMA_V = 2
+
+NODE_EVENT_ID = "node.event"
+NODE_EVENT_V = 1
 
 
 class EventEnvelope(ContractModel):
@@ -24,3 +29,15 @@ class EventEnvelope(ContractModel):
     ts: float
     run_id: str
     payload: dict[str, object]
+
+
+class NodeEvent(ContractModel):
+    """Typed node lifecycle event for PlanIR execution tracing.
+
+    Emitted at node start/finish/fail; in_ref/out_ref carry typed artifact pointers.
+    """
+
+    node_id: str
+    state: Literal["started", "finished", "failed"]
+    in_ref: dict[str, object] | None = None   # packed NodeRef
+    out_ref: dict[str, object] | None = None  # packed NodeRef

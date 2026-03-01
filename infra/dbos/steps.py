@@ -425,3 +425,53 @@ async def step_mcp_call(
             )
         )
         await _append_event_row(s, run_id, "step.done", {"step_idx": step_idx, "kind": "mcp_call"})
+
+
+@DBOS.step()
+async def step_code_exec(
+    run_id: str,
+    step_idx: int,
+    code_json: str,       # JSON-serialized CodePlan
+    result_json: str,     # JSON-serialized ExecResult
+    err_json: str | None,
+) -> None:
+    """Record a CODE_EXEC step row + audit artifact. All args are JSON primitives.
+
+    Idempotent via ON CONFLICT DO NOTHING on (run_id, step_idx).
+    """
+    from contracts.execution import CODE_PLAN_ID, CODE_PLAN_V, EXEC_RESULT_ID, EXEC_RESULT_V, CodePlan, ExecResult
+
+    code_plan = parse_contract(CodePlan, json.loads(code_json))
+    exec_result = parse_contract(ExecResult, json.loads(result_json))
+    err = parse_contract(Err, json.loads(err_json)) if err_json else None
+
+    code_meta = pack_stored(CODE_PLAN_ID, CODE_PLAN_V, code_plan)
+    result_meta = pack_stored(EXEC_RESULT_ID, EXEC_RESULT_V, exec_result)
+
+    async with _ctx.session_ctx() as s:
+        in_env = _pack_step_input(StepKind.CODE_EXEC, {"language": code_plan.language})
+        out_env = _pack_step_output(
+            {"node_outputs": exec_result.node_outputs, "usage": pack_contract(exec_result.usage)},
+            err,
+        )
+        await _insert_step_row(
+            s,
+            run_id=run_id,
+            step_idx=step_idx,
+            kind=StepKind.CODE_EXEC,
+            input_env=in_env,
+            output_env=out_env,
+        )
+
+        artifact_id = str(uuid.uuid4())
+        s.add(
+            ArtifactRow(
+                artifact_id=artifact_id,
+                run_id=run_id,
+                blob_uri=f"inline:{artifact_id}",
+                meta=pack_contract(code_meta),
+            )
+        )
+        await _append_event_row(
+            s, run_id, "step.done", {"step_idx": step_idx, "kind": "code_exec"}
+        )

@@ -14,8 +14,11 @@ IO_FREEZE_V = 1
 class StepKind(StrEnum):
     NORMALIZE = "normalize"
     MODEL_CALL = "model_call"
+    CODE_EXEC = "code_exec"
     TOOL_CALL = "tool_call"
     MCP_CALL = "mcp_call"
+    REDUCE = "reduce"
+    ARTIFACT = "artifact"
     FINALIZE = "finalize"
 
 

@@ -16,6 +16,7 @@ dependencies = [
     "pydantic-ai>=1,<2",
     "dbos>=2.13",
     "mcp>=1.26.0",
+    "orjson>=3.11.7",
 ]
 
 [dependency-groups]

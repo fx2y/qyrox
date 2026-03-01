@@ -42,16 +42,19 @@ def test_call_key_differs_for_different_kinds() -> None:
 # ─── pure planner ─────────────────────────────────────────────────────────────
 
 
-def test_build_plan_is_identity() -> None:
-    """build_plan returns normalized RunInput; currently identity."""
+def test_build_plan_returns_plan_ir() -> None:
+    """build_plan returns PlanIR with deterministic model node."""
+    from contracts.plan_ir import PlanIR
+
     inp = RunInput(
         meta=ContractMeta(id="agent", v=1),
         run_id="run-test",
         user_text="  hello  ",
     )
     result = build_plan(inp)
-    assert isinstance(result, RunInput)
-    assert result.user_text == inp.user_text
+    assert isinstance(result, PlanIR)
+    assert len(result.nodes) == 1
+    assert result.nodes[0].kind == "model"
 
 
 # ─── durable runner decode ─────────────────────────────────────────────────────
