@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.deps import (
+    ensure_live_model_ready,
     get_durable_runner,
     get_run_store,
 )
@@ -29,6 +30,7 @@ async def post_runs(
     request: Request,
     durable_runner: DurableRunner = Depends(get_durable_runner),
 ) -> RunCreateResponse:
+    ensure_live_model_ready()
     run_id = body.run_id or str(uuid.uuid4())
     spec = RunSpec(user_text=body.user_text)
 

@@ -16,6 +16,7 @@ from contracts.run import RunSpec, RunStatus
 from infra.db.models import ArtifactRow, EventRow, StepRow
 from infra.dbos import _ctx
 from infra.dbos.steps import step_code_exec, step_model_call
+from infra.proofs.code_exec_sql import seed_code_exec_sql_proof
 from infra.repos.run_repo import RunRepo
 from infra.settings import get_settings
 from runtime.ports.model import RunResult
@@ -154,3 +155,28 @@ async def test_step_model_call_budget_breach_maps_to_typed_err(db_engine, monkey
     out = json.loads(out_json)
     assert out["err"] is not None
     assert "budget.tokens exceeded" in str(out["err"])
+
+
+@pytest.mark.asyncio
+async def test_seed_code_exec_sql_proof_writes_deterministic_row(db_engine, monkeypatch) -> None:
+    """Operator proof helper must create a queryable CODE_EXEC row in the target DB."""
+    _set_backend(monkeypatch, "ptc")
+    run_id, count = await seed_code_exec_sql_proof(
+        database_url=db_engine.url.render_as_string(hide_password=False)
+    )
+
+    assert count >= 1
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False, class_=AsyncSession)
+    async with factory() as session:
+        rows = (
+            (
+                await session.execute(
+                    select(StepRow).where(StepRow.run_id == run_id, StepRow.kind == "code_exec")
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    assert rows, "proof helper did not persist any code_exec rows"

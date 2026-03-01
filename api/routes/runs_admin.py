@@ -5,23 +5,23 @@ All routes delegate to typed usecases; DBOS types never leak above infra.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.deps import (
+    ensure_live_model_ready,
     get_artifact_store,
-    get_durable_runner,
     get_event_store,
     get_run_store,
+    resolve_durable_runner,
     get_step_store,
 )
-from contracts.api import ForkRequest, ReplayRequest, TraceExportResponse
+from contracts.api import ForkRequest, ReplayMode, ReplayRequest, TraceExportResponse
 from contracts.errors import Err
 from contracts.run import RunCreateResponse, RunStatus, RunView
 from infra.repos.artifact_repo import ArtifactRepo
 from infra.repos.event_repo import EventRepo
 from infra.repos.run_repo import RunRepo
 from infra.repos.step_repo import StepRepo
-from runtime.ports.durable import DurableRunner
 from runtime.tracing.export import export_run_trace
 from runtime.usecases.fork_run import fork_run
 from runtime.usecases.get_run import get_run
@@ -47,13 +47,16 @@ async def admin_get_run(
 async def admin_replay_run(
     run_id: str,
     body: ReplayRequest,
-    durable_runner: DurableRunner = Depends(get_durable_runner),
+    request: Request,
 ) -> RunCreateResponse:
     if body.run_id != run_id:
         raise HTTPException(
             status_code=422,
             detail=f"path run_id ({run_id}) must match body.run_id ({body.run_id})",
         )
+    if body.mode == ReplayMode.LIVE:
+        ensure_live_model_ready()
+    durable_runner = resolve_durable_runner(request)
     result = await replay_run(
         run_id,
         body.from_step_idx,
@@ -69,8 +72,9 @@ async def admin_replay_run(
 @router.post("/fork", response_model=RunCreateResponse, status_code=202)
 async def admin_fork_run(
     body: ForkRequest,
-    durable_runner: DurableRunner = Depends(get_durable_runner),
+    request: Request,
 ) -> RunCreateResponse:
+    durable_runner = resolve_durable_runner(request)
     new_id, result = await fork_run(
         body.source_run_id,
         body.from_step_idx,

@@ -1,7 +1,7 @@
-# Models & Ledger
-**ContractModel**: Base for domain models. `frozen=True, extra='forbid'`. Small families, no mega-unions.
-**Codec Monopoly**: ONLY `contracts/codec.py` can `model_dump`/`model_validate` (AST-enforced). Use `pack_stored`/`parse_stored` for JSONB persistence.
-**Upcasts**: Sequential `v`->`v+1`. Identity=`from==to`. Requires fixtures.
-**Ledger**: Append-only `EventRepo`/`StepRepo`. Caller `run_id` as idempotency key via `pg_insert..on_conflict_do_nothing`.
-**Events**: Source of truth. Dedupe by semantic type+payload pre-allocation (`MAX(seq)+1`). No timestamp resumes.
-**API Sync**: POST `/runs` 3-phase commit (Create->Submit->Status). Fails closed on Phase-3 DB fault.
+# Contracts & Codec
+- **ContractModel**: Base kernel. `frozen=True, extra='forbid'`. Small explicit unions; shun mega-unions.
+- **Codec Seam**: `model_validate`/`model_dump` strictly confined to `contracts/codec.py` (AST-gated). External code MUST use `pack_contract`/`parse_contract`.
+- **Validation/Errors**: Boundary exceptions mapped to `Err` envelope. Never `try/except/pass` (use module-level `contextlib.suppress`).
+- **Migrations**: Sequential upcasts (`v`->`v+1`). Bumps demand fixtures & OpenAPI snapshot regen (`tests/snapshots/openapi.json`).
+- **Tool Schemas**: Use `input_schema` (bypasses Pydantic v2 `schema` shadow). Empty dict `{}` valid for no-arg (check `schema is None`).
+- **RLM Chunks**: `ChunkRef(blob_id,off,len,sha)` = sole boundary. Validators REJECT empty `refs` (fail-fast uncited claims). Prompts use chunk metadata, never raw body.

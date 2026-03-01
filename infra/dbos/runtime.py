@@ -1,8 +1,8 @@
 """InfraDurableRunner: DBOS-backed DurableRunner implementation.
 
-submit: SetWorkflowID(run_id) + DBOS.start_workflow + await handle.get_result()
-replay: DBOS.fork_workflow from step N (live I/O; no freeze cache)
-fork: DBOS.fork_workflow into new_run_id from step N
+submit: SetWorkflowID(run_id) + await DBOS.start_workflow_async() + await handle.get_result()
+replay: await DBOS.fork_workflow_async() from step N (live I/O; no freeze cache)
+fork: await DBOS.fork_workflow_async() into new_run_id from step N
 
 All DBOS types stay inside this module; runtime sees only the DurableRunner protocol.
 """
@@ -44,7 +44,7 @@ class InfraDurableRunner:
 
         try:
             with SetWorkflowID(run_id):
-                handle = DBOS.start_workflow(
+                handle = await DBOS.start_workflow_async(
                     run_workflow, run_id, inp.user_text, self._model_id, False
                 )
             result_json: str = await asyncio.wait_for(
@@ -78,7 +78,7 @@ class InfraDurableRunner:
                 freeze_err = await _ensure_freeze_cache(run_id, from_step, self._model_id)
                 if isinstance(freeze_err, Err):
                     return freeze_err
-            handle = await asyncio.to_thread(DBOS.fork_workflow, run_id, from_step)
+            handle = await DBOS.fork_workflow_async(run_id, from_step)
             result_json: str = await asyncio.wait_for(
                 handle.get_result(), timeout=self._RESULT_TIMEOUT
             )
@@ -102,7 +102,7 @@ class InfraDurableRunner:
         """Fork source_run_id from step N into new_run_id."""
         try:
             with SetWorkflowID(new_run_id):
-                handle = await asyncio.to_thread(DBOS.fork_workflow, source_run_id, from_step)
+                handle = await DBOS.fork_workflow_async(source_run_id, from_step)
             result_json: str = await asyncio.wait_for(
                 handle.get_result(), timeout=self._RESULT_TIMEOUT
             )

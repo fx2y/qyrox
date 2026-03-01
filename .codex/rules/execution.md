@@ -1,5 +1,7 @@
-# DBOS, Agents & MCP
-**DBOS Orchestration**: System DB (psycopg) + App DB (+asyncpg). Step args/returns = JSON primitives. DBOS owns all retries (`_MAX_RETRIES=0`). Module `_ctx` provides singleton DB session. Wrap `handle.get_result()` in `asyncio.wait_for`.
-**Agent Flow**: Serial by default (`_PARALLEL_MODE=sequential`). Tools extracted post-run (`run_tracked()`). Inject `FunctionModel` for doubles.
-**MCP Plane**: `select_tools()` guards injection (`ACTIVE_CAP=20`, allowlists, `tool_index` compression). Fallback to `all_fullnames`. FastMCP Context via `ctx: Context` param. Tool `inputSchema` rigorously validated.
-**Idempotency**: `SetWorkflowID(run_id)` for exactly-once DBOS. Replay mode `freeze|live` strictness. Freeze cache key `sha256(json({kind,args}))[:32]`. Freeze-miss yields exact live shape (`{answer:null,tool_calls:[],...}`).
+# Execution & Orchestration
+- **DBOS Retries**: Provider retries disabled (`_MAX_RETRIES=0`). DBOS orchestrates ALL retries. `DBOS.start_workflow_async`/`fork_workflow_async` in async seams. `handle.get_result()` MUST wrap in `wait_for`.
+- **Commit Protocol**: 3-phase POST. Phase 3 (terminal status) faults -> HTTP 500. Deduplication relies on GIN `@>`.
+- **Code Executors**: `ExecutorSelector` walks AST. Imports -> PTC, safe -> Monty. Monty restricted to `HOST_FUNCS`. PTC executes blank-line-delimited chunks inside `async def`.
+- **Replay/Freeze**: Freeze-miss shape strictly `{answer:None,tool_calls:[],raw_json:None,err:pack_contract(...) }`. `from_node_idx` mapped via `PLAN_NODE_BASE_STEP`.
+- **Budgeting**: `runtime/execution/budget.py`. Limits/usage cross-checked (model/code/tool). `trace.meta.cost` driven by verified usage; null costs = regression.
+- **MCP Plane**: `select_tools` governs allowlist/budget/routing. Resolves via compressed `tool_index`. FastMCP tool lifespan dependencies injected via `ctx: Context` param (no ambient `mcp.get_context()`).

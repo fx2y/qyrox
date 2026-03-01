@@ -122,15 +122,48 @@ async def test_admin_replay_from_node_maps_to_step(session_factory, seeded_run):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         resp = await c.post(
             f"/admin/runs/{seeded_run}/replay",
-            json={"run_id": seeded_run, "from_step_idx": 0, "from_node_idx": 2, "mode": "live"},
+            json={"run_id": seeded_run, "from_step_idx": 0, "from_node_idx": 2, "mode": "freeze"},
         )
 
     assert resp.status_code == 202
-    assert runner.replay_calls == [(seeded_run, 4, "live")]  # node2 + preamble(2)
+    assert runner.replay_calls == [(seeded_run, 4, "freeze")]  # node2 + preamble(2)
 
 
 async def test_admin_replay_rejects_path_body_run_id_mismatch(session_factory, seeded_run):
     app = _make_app(_FakeDurableRunner(_OK_OUTPUT), session_factory)
+    other = str(uuid.uuid4())
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        resp = await c.post(
+            f"/admin/runs/{seeded_run}/replay",
+            json={"run_id": other, "from_step_idx": 0},
+        )
+
+    assert resp.status_code == 422
+
+
+async def test_admin_replay_rejects_path_body_run_id_mismatch_before_provider_preflight(
+    session_factory, seeded_run, monkeypatch
+):
+    from api.deps import get_durable_runner
+    from api.main import create_app
+    from infra.settings import get_settings
+
+    monkeypatch.setenv("MODEL_ID", "openai:gpt-4.1-mini")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    get_settings.cache_clear()
+    get_durable_runner.cache_clear()
+
+    app = create_app()
+    app.state.session_factory = session_factory
+
+    async def _override_session():
+        async with session_factory() as session, session.begin():
+            yield session
+
+    from api.deps import get_session
+
+    app.dependency_overrides[get_session] = _override_session
     other = str(uuid.uuid4())
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
@@ -152,7 +185,7 @@ async def test_admin_replay_500_on_runner_err(session_factory, seeded_run):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         resp = await c.post(
             f"/admin/runs/{seeded_run}/replay",
-            json={"run_id": seeded_run, "from_step_idx": 0},
+            json={"run_id": seeded_run, "from_step_idx": 0, "mode": "freeze"},
         )
 
     assert resp.status_code == 500
