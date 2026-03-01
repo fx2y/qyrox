@@ -68,6 +68,9 @@ def lint_tools(tools: list[dict]) -> dict[str, list[str]]:
 def main(argv: list[str]) -> int:
     if "--stdin" in argv:
         raw = sys.stdin.read()
+        if not raw.strip():
+            print("OK: 0 tool(s) — stdin empty, nothing to lint")
+            return 0
     elif len(argv) >= 2 and argv[1] not in ("--help", "-h"):
         with open(argv[1]) as f:
             raw = f.read()

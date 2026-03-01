@@ -92,9 +92,16 @@ async def main():
     import uvicorn
     config = uvicorn.Config(create_app(), host="127.0.0.1", port=19999, log_level="error")
     server = uvicorn.Server(config)
-    # Signal readiness on stdout then serve
+    # Start serving in background; wait for actual bind before signalling parent.
+    serve_task = asyncio.create_task(server.serve())
+    deadline = time.monotonic() + 15
+    while not server.started:
+        if time.monotonic() > deadline:
+            print("READY_TIMEOUT", flush=True)
+            return
+        await asyncio.sleep(0.05)
     print("READY", flush=True)
-    await server.serve()
+    await serve_task
 
 asyncio.run(main())
 """
@@ -118,12 +125,14 @@ def test_kill_and_resume_produces_no_duplicate_steps(tmp_path) -> None:
     proc = subprocess.Popen(
         [sys.executable, str(script_path)],
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
     )
-    # Wait for readiness signal
+    # Wait for readiness signal (server.started == True inside worker)
     assert proc.stdout is not None
     line = proc.stdout.readline().decode().strip()
-    assert line == "READY", f"worker did not start cleanly: {line!r}"
+    if line != "READY":
+        stderr_out = proc.stderr.read(2000).decode(errors="replace") if proc.stderr else ""
+        pytest.fail(f"worker did not start cleanly: {line!r}\nstderr:\n{stderr_out}")
 
     # Give DBOS a moment to launch
     time.sleep(2)
@@ -145,11 +154,13 @@ def test_kill_and_resume_produces_no_duplicate_steps(tmp_path) -> None:
     proc2 = subprocess.Popen(
         [sys.executable, str(script_path)],
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
     )
     assert proc2.stdout is not None
     line2 = proc2.stdout.readline().decode().strip()
-    assert line2 == "READY"
+    if line2 != "READY":
+        stderr_out2 = proc2.stderr.read(2000).decode(errors="replace") if proc2.stderr else ""
+        pytest.fail(f"worker2 did not start cleanly: {line2!r}\nstderr:\n{stderr_out2}")
     time.sleep(3)  # let DBOS resume
 
     # Check no duplicate step rows for run_id

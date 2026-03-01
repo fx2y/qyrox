@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 import httpx
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 
 from infra.tools.lookup import _USER_AGENT, _lookup_once
 
@@ -47,19 +47,19 @@ mcp = FastMCP(name="wiki_lookup", lifespan=_lifespan)
 
 
 @mcp.tool()
-async def wiki_search(q: str) -> list[str]:
+async def wiki_search(q: str, ctx: Context) -> list[str]:
     """Search Wikipedia and return ranked text hits for the query.
 
     Returns up to 5 hits; each hit is "Title - description - excerpt".
     Returns an empty list if the query matches no pages.
     Raises an error string if the network call fails.
     """
-    ctx: WikiCtx = mcp.get_context()  # type: ignore[assignment]
+    wiki_ctx: WikiCtx = ctx.request_context.lifespan_context
     query = q.strip()
     if not query:
         raise ValueError("query must not be empty")
 
-    result = await _lookup_once(ctx.client, query)
+    result = await _lookup_once(wiki_ctx.client, query)
     from contracts.errors import Err
 
     if isinstance(result, Err):

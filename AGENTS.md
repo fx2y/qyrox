@@ -1,5 +1,11 @@
-# CORE
-Sys: uv only (no poetry). pyproject.toml drives env. py3.12+ (PEP 695 generics, no TypeVar). Pyright std. B008 ignored in ruff.
-Arch: `contracts` <- `runtime` <- `infra` <- `api`. Strict DAG (CI AST-enforced).
-Ports: DB failures -> fail closed (HTTP 500/rollback). Env misconfig -> fail fast (HTTP 503 preflight).
-See `.codex/rules/*` for domain rules.
+# Qyrox Agents Architecture
+Ultra-opinionated, compounding backend framework.
+
+## Directives
+1. **DAG**: `contracts` <- `runtime` <- `infra` <- `api`. AST-enforced.
+2. **Durability**: DBOS orchestrates execution & retries. Fail-closed logic.
+3. **Idempotency**: Append-only DB. Semantic deduplication. Caller `run_id` parity.
+4. **Tool Plane**: MCP isolates schemas/routing/execution. Strict limits.
+5. **Determinism**: IO Freeze. Serial agent mode. Strict codec monopoly.
+
+See `.codex/rules/` for implementation strictness.

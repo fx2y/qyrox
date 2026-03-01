@@ -222,7 +222,11 @@ async def step_model_call(
             blame=Blame.SYS,
             msg="freeze_mode: no cached model output for this step",
         )
-        return json.dumps(pack_contract(err))
+        # Return same {answer,tool_calls,raw_json,err} shape as live path so
+        # run_workflow can uniformly branch on result["err"] without KeyError.
+        return json.dumps(
+            {"answer": None, "tool_calls": [], "raw_json": None, "err": pack_contract(err)}
+        )
 
     # Live model call
     from infra.model.pydantic_ai_gateway import PydanticAIModelGateway

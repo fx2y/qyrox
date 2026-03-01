@@ -1,6 +1,7 @@
-# CONTRACTS
-Rule: Inherit `ContractModel` (`frozen=True`, `extra='forbid'`). Mutable structs stay inside `runtime/`.
-Codec: `contracts/codec.py` holds dict<->model monopoly. ONLY entry for `model_dump`/`model_validate`. CI enforced.
-Upcasts: Sequential (`v -> v+1`). Identity = `from_v == to_v`. No version skips. Fixture per bump.
-Scope: Small models, explicit versions. Domain families (run, step), no mega-unions.
-Testing: Validate forbid-extra via `model_validate({bad:val})`, not kwargs.
+# Models & Ledger
+**ContractModel**: Base for domain models. `frozen=True, extra='forbid'`. Small families, no mega-unions.
+**Codec Monopoly**: ONLY `contracts/codec.py` can `model_dump`/`model_validate` (AST-enforced). Use `pack_stored`/`parse_stored` for JSONB persistence.
+**Upcasts**: Sequential `v`->`v+1`. Identity=`from==to`. Requires fixtures.
+**Ledger**: Append-only `EventRepo`/`StepRepo`. Caller `run_id` as idempotency key via `pg_insert..on_conflict_do_nothing`.
+**Events**: Source of truth. Dedupe by semantic type+payload pre-allocation (`MAX(seq)+1`). No timestamp resumes.
+**API Sync**: POST `/runs` 3-phase commit (Create->Submit->Status). Fails closed on Phase-3 DB fault.

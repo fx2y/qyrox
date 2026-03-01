@@ -1,0 +1,5 @@
+# DBOS, Agents & MCP
+**DBOS Orchestration**: System DB (psycopg) + App DB (+asyncpg). Step args/returns = JSON primitives. DBOS owns all retries (`_MAX_RETRIES=0`). Module `_ctx` provides singleton DB session. Wrap `handle.get_result()` in `asyncio.wait_for`.
+**Agent Flow**: Serial by default (`_PARALLEL_MODE=sequential`). Tools extracted post-run (`run_tracked()`). Inject `FunctionModel` for doubles.
+**MCP Plane**: `select_tools()` guards injection (`ACTIVE_CAP=20`, allowlists, `tool_index` compression). Fallback to `all_fullnames`. FastMCP Context via `ctx: Context` param. Tool `inputSchema` rigorously validated.
+**Idempotency**: `SetWorkflowID(run_id)` for exactly-once DBOS. Replay mode `freeze|live` strictness. Freeze cache key `sha256(json({kind,args}))[:32]`. Freeze-miss yields exact live shape (`{answer:null,tool_calls:[],...}`).

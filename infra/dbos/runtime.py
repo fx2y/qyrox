@@ -32,6 +32,10 @@ from runtime.execution.freeze import call_key
 class InfraDurableRunner:
     """DurableRunner backed by DBOS workflows. Constructed once per app lifecycle."""
 
+    # Bounded timeout for blocking on workflow result. Prevents indefinite stalls
+    # when DBOS event loop is not draining (R21/R27).
+    _RESULT_TIMEOUT: float = 300.0  # 5 min; fail-fast vs open-ended block
+
     def __init__(self, model_id: str) -> None:
         self._model_id = model_id
 
@@ -43,8 +47,17 @@ class InfraDurableRunner:
                 handle = DBOS.start_workflow(
                     run_workflow, run_id, inp.user_text, self._model_id, False
                 )
-            result_json: str = await handle.get_result()
+            result_json: str = await asyncio.wait_for(
+                handle.get_result(), timeout=self._RESULT_TIMEOUT
+            )
             return _decode_result(result_json)
+        except TimeoutError:
+            return Err(
+                kind=Kind.DB,
+                retryable=True,
+                blame=Blame.SYS,
+                msg=f"DBOS workflow timed out after {self._RESULT_TIMEOUT}s (run still PENDING in DBOS)",
+            )
         except Exception as exc:
             return Err(
                 kind=Kind.DB,
@@ -66,8 +79,17 @@ class InfraDurableRunner:
                 if isinstance(freeze_err, Err):
                     return freeze_err
             handle = await asyncio.to_thread(DBOS.fork_workflow, run_id, from_step)
-            result_json: str = await handle.get_result()
+            result_json: str = await asyncio.wait_for(
+                handle.get_result(), timeout=self._RESULT_TIMEOUT
+            )
             return _decode_result(result_json)
+        except TimeoutError:
+            return Err(
+                kind=Kind.DB,
+                retryable=False,
+                blame=Blame.SYS,
+                msg=f"replay timed out after {self._RESULT_TIMEOUT}s; DBOS workflow left in PENDING",
+            )
         except Exception as exc:
             return Err(
                 kind=Kind.DB,
@@ -81,8 +103,17 @@ class InfraDurableRunner:
         try:
             with SetWorkflowID(new_run_id):
                 handle = await asyncio.to_thread(DBOS.fork_workflow, source_run_id, from_step)
-            result_json: str = await handle.get_result()
+            result_json: str = await asyncio.wait_for(
+                handle.get_result(), timeout=self._RESULT_TIMEOUT
+            )
             return _decode_result(result_json)
+        except TimeoutError:
+            return Err(
+                kind=Kind.DB,
+                retryable=False,
+                blame=Blame.SYS,
+                msg=f"fork timed out after {self._RESULT_TIMEOUT}s; DBOS workflow left in PENDING",
+            )
         except Exception as exc:
             return Err(
                 kind=Kind.DB,
