@@ -1,0 +1,21 @@
+"""api.main — FastAPI app for generated agent project."""
+from __future__ import annotations
+
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+from contracts.base import AgentInput, AgentOutput
+from runtime.agent import run_agent
+
+app = FastAPI(title="{{ project_name }}", version="0.1.0")
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.post("/run", response_model=AgentOutput)
+def run(inp: AgentInput) -> AgentOutput:
+    """Submit a prompt; returns agent output synchronously."""
+    return run_agent(inp)

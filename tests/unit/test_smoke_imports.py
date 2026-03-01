@@ -40,25 +40,27 @@ def test_api_importable() -> None:
 
 def test_agentkit_stable_surface_importable() -> None:
     """agentkit stable public API importable without optional deps."""
-    import agentkit  # noqa: F401
-    import agentkit.contracts  # noqa: F401
+    import agentkit
+    import agentkit.contracts
+    import agentkit.plugins
     import agentkit.spi  # noqa: F401
-    import agentkit.plugins  # noqa: F401
 
 
 def test_agentkit_spi_protocols_are_runtime_checkable() -> None:
     """SPI protocols must be usable with isinstance() checks."""
+    from typing import Protocol
+
     from agentkit.spi import Executor, Store, ToolProvider, TraceExporter
-    from typing import Protocol, runtime_checkable
 
     for proto in (Executor, Store, ToolProvider, TraceExporter):
         # runtime_checkable protocols accept isinstance check without raising TypeError
-        assert isinstance(proto, type | type(Protocol))  # noqa: UP007
+        assert isinstance(proto, type | type(Protocol))
 
 
 def test_agentkit_contracts_re_exports() -> None:
     """agentkit.contracts re-exports must be identical to source objects."""
     from agentkit.contracts import ContractModel, Err, RunStatus, pack_contract
+
     from contracts.base import ContractModel as _CM
     from contracts.errors import Err as _Err
     from contracts.run import RunStatus as _RS

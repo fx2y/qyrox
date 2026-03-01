@@ -14,7 +14,3 @@ include_ui:
   type: bool
   default: true
   help: "Include Next.js UI scaffold?"
-
-_tasks:
-  - "uv sync"
-  - "{% if include_ui %}pnpm -C ui install{% endif %}"

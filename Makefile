@@ -53,10 +53,29 @@ pkg-check:
 	uv run python -c "import agentkit; import agentkit.spi; import agentkit.contracts; print('agentkit core import: OK')"
 	@echo "Checking plugin loader..."
 	uv run python -c "from agentkit.plugins import load; load('agentkit.tool_providers'); print('plugin loader: OK')"
+	@echo "Checking CLI binary..."
+	uv run agentkit version
+
+# ── Template ──────────────────────────────────────────────────────────────────
+template-test:
+	@echo "Testing copier template copy..."
+	rm -rf /tmp/agentkit-tpl-test
+	uv run copier copy --defaults --overwrite --trust \
+		packages/template /tmp/agentkit-tpl-test \
+		-d project_name=test-agent
+	@echo "Template copy: OK"
+
+# ── Release ───────────────────────────────────────────────────────────────────
+release-check: pkg-build pkg-check template-test
+	@echo "Verifying uv sync --frozen..."
+	uv sync --all-packages --frozen
+	@echo "Verifying plugin discovery..."
+	uv run python -c "from agentkit.plugins import load; t=load('agentkit.tool_providers'); e=load('agentkit.executors'); assert 'mcp' in t; assert 'monty' in e; assert 'ptc' in e; print(f'Plugins OK: {list(t)+list(e)}')"
+	@echo "Release check: PASS"
 
 ci: fmt lint type test lint-tools ui-gen ui-type ui-test ui-perf pkg-check
 
 .PHONY: bootstrap fmt lint type test itest-full ci lint-tools \
         ui-dev ui-build ui-gen ui-type ui-test ui-perf ui-e2e \
-        pkg-build pkg-check
+        pkg-build pkg-check template-test release-check
 

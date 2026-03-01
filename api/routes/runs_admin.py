@@ -12,8 +12,8 @@ from api.deps import (
     get_artifact_store,
     get_event_store,
     get_run_store,
-    resolve_durable_runner,
     get_step_store,
+    resolve_durable_runner,
 )
 from contracts.api import ForkRequest, ReplayMode, ReplayRequest, TraceExportResponse, TraceView
 from contracts.errors import Err

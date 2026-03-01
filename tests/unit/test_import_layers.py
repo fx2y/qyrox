@@ -35,12 +35,18 @@ def _collect_imports(pkg: str, pkg_top: str) -> list[tuple[str, str]]:
     """Return (file, imported_module) for cross-layer imports in pkg.
 
     Self-imports (top == pkg_top) are excluded — they are not layer violations.
+    Template scaffold files (packages/template/template/) are excluded — they
+    are generated output, not agentkit code.
     """
     hits: list[tuple[str, str]] = []
     pkg_path = ROOT / pkg
     if not pkg_path.exists():
         return hits
+    # Exclude copier template output tree — these are scaffold files, not agentkit
+    _exclude = {ROOT / "packages" / "template" / "template"}
     for py in pkg_path.rglob("*.py"):
+        if any(py.is_relative_to(ex) for ex in _exclude):
+            continue
         tree = ast.parse(py.read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):

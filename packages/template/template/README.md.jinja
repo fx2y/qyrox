@@ -1,0 +1,26 @@
+# {{ project_name }}
+
+Agent project generated with [agentkit](https://github.com/qyrox/agentkit).
+
+## Quickstart
+
+```sh
+uv sync
+make dev   # starts API on :8000
+```
+
+## Structure
+
+- `contracts/` — Pydantic models (pure; no deps)
+- `runtime/` — Agent logic (imports contracts only)
+- `api/` — FastAPI routes (imports runtime + contracts)
+- `tests/` — Tests
+
+## Extension
+
+Add a plugin:
+```sh
+uv add my-plugin-package
+```
+
+Plugin must register via entry points in `agentkit.tool_providers` or `agentkit.executors`.

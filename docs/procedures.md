@@ -30,3 +30,28 @@ Trigger: any model field added, renamed, removed, or type-changed.
 
 Order: `ruff format` -> `ruff check` -> `pyright` -> `pytest`. All must be green.
 Pre-commit hook enforces this automatically (see `.pre-commit-config.yaml`).
+
+## Publish agentkit-core package
+
+1. Bump `version` in `packages/core/pyproject.toml`
+2. Run `make release-check` (build + extras + template smoke)
+3. `uv run python -m build packages/core --outdir dist/`
+4. `uv run twine upload dist/agentkit_core-{version}*`
+5. Tag: `git tag v{version} && git push --tags`
+
+## Add a new agentkit plugin package
+
+1. Create `packages/providers/agentkit-{name}/` with `pyproject.toml` and wrapper class
+2. Implement one of: `agentkit.spi.ToolProvider`, `Executor`, `Store`, or `TraceExporter`
+3. Register entry point in `[project.entry-points."agentkit.{group}"]`
+4. Add `[tool.uv.sources] agentkit-core = { workspace = true }` for local dev
+5. Add to `[tool.uv.workspace] members` in root `pyproject.toml`
+6. Run `uv sync --all-packages` then `make pkg-check` to verify discovery
+
+## agentkit API stability rules
+
+- Import only from `agentkit.contracts`, `agentkit.spi`, `agentkit.plugins` (stable)
+- Never import from `contracts.*`, `runtime.*`, `infra.*`, `api.*` (internal)
+- New plugin? Use `agentkit.plugins.load(group)` — no manual entry point parsing
+- Extending SPI? Add method with default → backward compatible; removing requires major bump
+- Experimental code goes in `agentkit.experimental.*` with no stability guarantee
