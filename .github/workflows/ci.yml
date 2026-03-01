@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ── Python gate (contracts/runtime/infra/api + tests) ─────────────────────
+  python:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: qyrox
+          POSTGRES_PASSWORD: qyrox
+          POSTGRES_DB: qyrox_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://qyrox:qyrox@localhost:5432/qyrox_test
+      DBOS_DATABASE_URL: postgresql://qyrox:qyrox@localhost:5432/qyrox_test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "latest"
+
+      - name: Install Python deps
+        run: uv sync --frozen
+
+      - name: Format check
+        run: uv run ruff format --check .
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Type check
+        run: uv run pyright
+
+      - name: Run tests
+        run: uv run pytest -q
+
+  # ── UI gate (TypeScript + Vitest + perf budget) ───────────────────────────
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "latest"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - name: Install UI deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Regenerate API client
+        run: pnpm gen:api
+
+      - name: Type check
+        run: pnpm type-check
+
+      - name: Lint
+        run: pnpm lint --max-warnings 0
+
+      - name: Unit + integration tests (Vitest)
+        run: pnpm test
+
+      - name: Perf budget check
+        run: pnpm perf-check
+
+  # ── UI e2e smoke (Playwright, skipped on forks/draft PRs) ─────────────────
+  ui-e2e:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || !github.event.pull_request.draft
+    defaults:
+      run:
+        working-directory: ui
+    needs: [ui]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "latest"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - name: Install UI deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: pnpm playwright install --with-deps chromium
+
+      - name: Build Next.js
+        run: pnpm build
+
+      - name: Run e2e smoke
+        run: CI=1 PLAYWRIGHT_BASE_URL=http://localhost:3000 pnpm test:e2e
+        env:
+          CI: "1"

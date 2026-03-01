@@ -2,6 +2,12 @@ version = 1
 revision = 3
 requires-python = ">=3.12"
 
+[manifest]
+members = [
+    "agentkit-core",
+    "qyrox",
+]
+
 [[package]]
 name = "ag-ui-protocol"
 version = "0.1.13"
@@ -13,6 +19,55 @@ sdist = { url = "https://files.pythonhosted.org/packages/04/b5/fc0b65b561d00d888
 wheels = [
     { url = "https://files.pythonhosted.org/packages/cd/9f/b833c1ab1999da35ebad54841ae85d2c2764c931da9a6f52d8541b6901b2/ag_ui_protocol-0.1.13-py3-none-any.whl", hash = "sha256:1393fa894c1e8416efe184168a50689e760d05b32f4646eebb8ff423dddf8e8f", size = 8053, upload-time = "2026-02-19T18:40:37.27Z" },
 ]
+
+[[package]]
+name = "agentkit-core"
+version = "0.1.0"
+source = { editable = "packages/core" }
+dependencies = [
+    { name = "pydantic" },
+]
+
+[package.optional-dependencies]
+all = [
+    { name = "dbos" },
+    { name = "fastapi" },
+    { name = "mcp" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+dbos = [
+    { name = "dbos" },
+]
+dev = [
+    { name = "pyright" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "ruff" },
+    { name = "typer" },
+]
+mcp = [
+    { name = "mcp" },
+]
+ui = [
+    { name = "fastapi" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "agentkit-core", extras = ["ui", "dbos", "mcp"], marker = "extra == 'all'" },
+    { name = "dbos", marker = "extra == 'dbos'", specifier = ">=2.13" },
+    { name = "fastapi", marker = "extra == 'ui'", specifier = ">=0.115" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.26.0" },
+    { name = "pydantic", specifier = ">=2.10" },
+    { name = "pyright", marker = "extra == 'dev'", specifier = ">=1.1" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3" },
+    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.25" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.9" },
+    { name = "typer", marker = "extra == 'dev'", specifier = ">=0.12" },
+    { name = "uvicorn", extras = ["standard"], marker = "extra == 'ui'", specifier = ">=0.34" },
+]
+provides-extras = ["ui", "dbos", "mcp", "dev", "all"]
 
 [[package]]
 name = "aiofile"

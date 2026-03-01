@@ -1,0 +1,20 @@
+_min_copier_version: "9"
+_subdirectory: "template"
+
+project_name:
+  type: str
+  help: "Project slug (e.g. my-agent)"
+
+python_pkg:
+  type: str
+  default: "{{ project_name | lower | replace('-', '_') }}"
+  help: "Python package name (snake_case)"
+
+include_ui:
+  type: bool
+  default: true
+  help: "Include Next.js UI scaffold?"
+
+_tasks:
+  - "uv sync"
+  - "{% if include_ui %}pnpm -C ui install{% endif %}"

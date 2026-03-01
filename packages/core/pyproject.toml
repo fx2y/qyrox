@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentkit-core"
+version = "0.1.0"
+description = "Stable public API layer over qyrox runtime"
+requires-python = ">=3.12"
+readme = "README.md"
+license = { text = "MIT" }
+dependencies = [
+    "pydantic>=2.10",
+]
+
+[project.optional-dependencies]
+# Install with: pip install agentkit-core[ui]
+ui = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.34",
+]
+# Install with: pip install agentkit-core[dbos]
+dbos = [
+    "dbos>=2.13",
+]
+# Install with: pip install agentkit-core[mcp]
+mcp = [
+    "mcp>=1.26.0",
+]
+# Install with: pip install agentkit-core[dev]
+dev = [
+    "ruff>=0.9",
+    "pyright>=1.1",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "typer>=0.12",
+]
+# All extras
+all = [
+    "agentkit-core[ui,dbos,mcp]",
+]
+
+[project.scripts]
+agentkit = "agentkit.cli:app"
+
+[project.entry-points."agentkit.tool_providers"]
+# Populated by provider packages (e.g. agentkit-mcp)
+
+[project.entry-points."agentkit.executors"]
+# Populated by executor packages (e.g. agentkit-ptc)
+
+[tool.hatch.build.targets.wheel]
+packages = ["agentkit"]
+
+[tool.hatch.build.targets.sdist]
+include = ["agentkit/**", "README.md"]

@@ -47,8 +47,11 @@ markers = [
     "rlm: RLM eval gate suite (benchmark/golden/replay/adapter); run with -m rlm or make rlm-eval",
 ]
 
+[tool.uv.workspace]
+members = ["packages/core"]
+
 [tool.pyright]
 typeCheckingMode = "standard"
 reportMissingTypeStubs = false
-exclude = ["**/__pycache__", "**/.venv"]
+exclude = ["**/__pycache__", "**/.venv", "packages/*/agentkit/cli.py"]
 pythonVersion = "3.12"

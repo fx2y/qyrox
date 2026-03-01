@@ -1,5 +1,5 @@
 bootstrap:
-	uv sync --frozen
+	uv sync --all-packages --frozen
 	uv run python -m scripts.bootstrap_db
 	uv run alembic upgrade head
 
@@ -22,6 +22,41 @@ lint-tools:
 	@echo "Linting MCP tool definitions..."
 	@uv run python -m scripts.lint_tools --stdin < /dev/null && echo "No tool file specified; CI gate ready."
 
-ci: fmt lint type test lint-tools
+# ── UI ────────────────────────────────────────────────────────────────────────
+ui-dev:
+	pnpm -C ui dev
 
-.PHONY: bootstrap fmt lint type test itest-full ci lint-tools
+ui-build:
+	pnpm -C ui build
+
+ui-gen:
+	pnpm -C ui gen:api
+
+ui-type:
+	pnpm -C ui type-check
+
+ui-test:
+	pnpm -C ui test
+
+ui-perf:
+	pnpm -C ui perf-check
+
+ui-e2e:
+	pnpm -C ui test:e2e
+
+# ── Packaging ─────────────────────────────────────────────────────────────────
+pkg-build:
+	uv run python -m build packages/core --outdir dist/
+
+pkg-check:
+	@echo "Checking core-alone import (no optional deps)..."
+	uv run python -c "import agentkit; import agentkit.spi; import agentkit.contracts; print('agentkit core import: OK')"
+	@echo "Checking plugin loader..."
+	uv run python -c "from agentkit.plugins import load; load('agentkit.tool_providers'); print('plugin loader: OK')"
+
+ci: fmt lint type test lint-tools ui-gen ui-type ui-test ui-perf pkg-check
+
+.PHONY: bootstrap fmt lint type test itest-full ci lint-tools \
+        ui-dev ui-build ui-gen ui-type ui-test ui-perf ui-e2e \
+        pkg-build pkg-check
+
