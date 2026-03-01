@@ -436,8 +436,8 @@ async def step_mcp_call(
 async def step_code_exec(
     run_id: str,
     step_idx: int,
-    code_json: str,       # JSON-serialized CodePlan
-    result_json: str,     # JSON-serialized ExecResult
+    code_json: str,  # JSON-serialized CodePlan
+    result_json: str,  # JSON-serialized ExecResult
     err_json: str | None,
 ) -> None:
     """Record a CODE_EXEC step row + audit artifact. All args are JSON primitives.
@@ -447,8 +447,6 @@ async def step_code_exec(
     from contracts.execution import (
         CODE_PLAN_ID,
         CODE_PLAN_V,
-        EXEC_RESULT_ID,
-        EXEC_RESULT_V,
         CodePlan,
         ExecResult,
     )
@@ -458,7 +456,6 @@ async def step_code_exec(
     err = parse_contract(Err, json.loads(err_json)) if err_json else None
 
     code_meta = pack_stored(CODE_PLAN_ID, CODE_PLAN_V, code_plan)
-    result_meta = pack_stored(EXEC_RESULT_ID, EXEC_RESULT_V, exec_result)
 
     async with _ctx.session_ctx() as s:
         in_env = _pack_step_input(StepKind.CODE_EXEC, {"language": code_plan.language})
@@ -484,6 +481,4 @@ async def step_code_exec(
                 meta=pack_contract(code_meta),
             )
         )
-        await _append_event_row(
-            s, run_id, "step.done", {"step_idx": step_idx, "kind": "code_exec"}
-        )
+        await _append_event_row(s, run_id, "step.done", {"step_idx": step_idx, "kind": "code_exec"})

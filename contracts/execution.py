@@ -112,3 +112,24 @@ class ExecSession(ContractModel):
     run_id: str
     container_id: str | None = None
     checkpoint: int = 0
+
+
+EVAL_METRIC_ID = "eval_metric"
+EVAL_METRIC_V = 1
+
+
+class EvalMetric(ContractModel):
+    """C5D.2: machine-readable eval gate result for RLM benchmark suite.
+
+    case_id: fixture label (e.g. "bigdoc", "multidoc", "needle").
+    schema_ok: True iff map+reduce contracts pass validation.
+    tool_calls: total subcall count (map calls + 1 reduce).
+    cost_usd: estimated cost in USD (0.0 in tests; real in prod).
+    replay_identical: True iff pack_contract output is byte-identical on second run.
+    """
+
+    case_id: str
+    schema_ok: bool
+    tool_calls: int
+    cost_usd: float = 0.0
+    replay_identical: bool = False

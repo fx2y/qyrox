@@ -18,7 +18,7 @@ from __future__ import annotations
 import traceback
 from typing import Any
 
-from contracts.codec import pack_contract, pack_stored
+from contracts.codec import pack_contract, pack_stored, parse_contract
 from contracts.errors import Blame, Err, Kind
 from contracts.execution import (
     CODE_PLAN_ID,
@@ -116,7 +116,7 @@ class PTCExecutor:
             if node.kind != "code":
                 continue
 
-            code_plan = CodePlan(**node.payload)
+            code_plan = parse_contract(CodePlan, node.payload)
             session, exec_err = await self._run_code_plan(code_plan, ctx, node.id)
             usage = Usage(
                 tokens_in=usage.tokens_in,

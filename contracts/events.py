@@ -39,5 +39,5 @@ class NodeEvent(ContractModel):
 
     node_id: str
     state: Literal["started", "finished", "failed"]
-    in_ref: dict[str, object] | None = None   # packed NodeRef
+    in_ref: dict[str, object] | None = None  # packed NodeRef
     out_ref: dict[str, object] | None = None  # packed NodeRef

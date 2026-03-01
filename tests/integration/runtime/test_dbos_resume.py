@@ -91,9 +91,10 @@ class TestIdempotentSteps:
 
         from infra.dbos.steps import _find_existing_event_seq
 
-        asyncio.run(_find_existing_event_seq(_MockSession(), "run-x", "run.started", {"status": "RUNNING"}))
+        asyncio.run(
+            _find_existing_event_seq(_MockSession(), "run-x", "run.started", {"status": "RUNNING"})
+        )
         assert len(queries) == 1, "Expected 1 SQL query, got multiple (Python scan detected)"
-
 
 
 _SLOW_WORKER = """

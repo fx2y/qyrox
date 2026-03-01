@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 
 
-def call_key(kind: str, args: dict[str, object]) -> str:
+def call_key(kind: str, args: Mapping[str, object]) -> str:
     """Stable 32-char hex key: sha256(json-sorted {kind, args}). Deterministic across processes.
 
     kind prefix ensures no key collision across node types (model/tool/code/subcall).
@@ -45,7 +46,7 @@ async def maybe_frozen(
     mode: str,
     key: str,
     freeze_store: object,  # IoFreezeStore-compatible; avoid circular import
-    live_fn: object,       # async callable → result
+    live_fn: object,  # async callable → result
 ) -> object:
     """Freeze oracle: return stored hit in 'frozen' mode; call live_fn otherwise.
 

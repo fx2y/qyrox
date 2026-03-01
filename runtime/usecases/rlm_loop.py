@@ -27,9 +27,7 @@ __all__ = ["map_chunk", "reduce_notes", "rlm_answer"]
 def _check_budget(used: Usage, limit: Budget) -> BudgetExceeded | None:
     """Return BudgetExceeded(where='rlm.subcall') if subcall depth or count exceeded."""
     if limit.depth > 0 and used.depth > limit.depth:
-        return BudgetExceeded(
-            kind="depth", limit=limit.depth, used=used.depth, where="rlm.subcall"
-        )
+        return BudgetExceeded(kind="depth", limit=limit.depth, used=used.depth, where="rlm.subcall")
     if limit.subcalls > 0 and used.subcalls > limit.subcalls:
         return BudgetExceeded(
             kind="subcalls", limit=limit.subcalls, used=used.subcalls, where="rlm.subcall"
@@ -59,9 +57,11 @@ async def _map_with_freeze(
     cached = await freeze_get_subcall(freeze_store, run_id, key)
     if cached is not None:
         import json
+
         return parse_contract(Note, json.loads(cached))
     note = await _map_chunk(sc, text, ref)
     import json
+
     await freeze_put_subcall(freeze_store, run_id, key, json.dumps(pack_contract(note)))
     return note
 
@@ -102,7 +102,7 @@ async def rlm_answer(
     budget: Budget = Budget(),
     used: Usage | None = None,
     retrieve: RetrievePort | None = None,  # C5C.3: optional retrieval seam
-    freeze_store: object | None = None,   # C5C.5: optional IoFreezeStore for subcall memoization
+    freeze_store: object | None = None,  # C5C.5: optional IoFreezeStore for subcall memoization
     run_id: str = "",
 ) -> FinalAnswer | BudgetExceeded:
     """RLM answer loop: [retrieve →] map → reduce → FinalAnswer.
@@ -120,6 +120,7 @@ async def rlm_answer(
     # C5C.3: retrieve refs from index if RetrievePort provided
     if retrieve is not None:
         from contracts.errors import Err
+
         retrieved = await retrieve.retrieve_refs(query)
         if not isinstance(retrieved, Err) and retrieved:
             refs = tuple(retrieved)

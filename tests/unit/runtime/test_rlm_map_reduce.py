@@ -175,9 +175,7 @@ class TestSubcallCount:
     @pytest.mark.asyncio
     async def test_reduce_notes_calls_llm_exactly_once(self) -> None:
         sc = AsyncMock()
-        notes = tuple(
-            Note(facts=(f"f{i}",), refs=(_ref(f"r{i}"),)) for i in range(5)
-        )
+        notes = tuple(Note(facts=(f"f{i}",), refs=(_ref(f"r{i}"),)) for i in range(5))
         sc.llm_query.return_value = _synth_json("ans", [_ref_dict("r0")])
         await reduce_notes(sc, notes)
         assert sc.llm_query.call_count == 1  # one reduce call regardless of note count

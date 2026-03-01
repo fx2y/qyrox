@@ -42,4 +42,3 @@ def _node_to_step(node_idx: int) -> int:
     if node_idx < 0:
         raise ValueError(f"from_node must be >= 0; got {node_idx}")
     return node_idx + 2  # preamble: step 0 = normalize, step 1 = model_call
-

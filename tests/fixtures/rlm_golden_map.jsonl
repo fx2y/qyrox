@@ -1,0 +1,2 @@
+{"type": "map.input", "payload": {"chunk_sha": "6638186d9e22efef4588873c3451f749", "chunk_len": 101}}
+{"type": "map.output", "payload": {"facts": ["architecture defines structural contract", "each layer exposes typed ports only"], "refs": [{"blob_id": "golden_blob", "off": 0, "len": 101, "sha": "6638186d9e22efef4588873c3451f749"}]}}

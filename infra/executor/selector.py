@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 from typing import Any, Literal
 
+from contracts.codec import parse_contract
 from contracts.execution import CodePlan, ExecCtx, ExecResult
 from contracts.plan_ir import PlanIR
 
@@ -35,7 +36,7 @@ def route(plan: PlanIR) -> Literal["monty", "ptc"]:
     for node in plan.nodes:
         if node.kind != "code":
             continue
-        code_plan = CodePlan(**node.payload)
+        code_plan = parse_contract(CodePlan, node.payload)
         if needs_ptc(code_plan.code):
             return "ptc"
     return "monty"

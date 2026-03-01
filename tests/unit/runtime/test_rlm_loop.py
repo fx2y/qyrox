@@ -30,12 +30,8 @@ def _synth_json(answer: str, refs: list[dict[str, Any]]) -> str:
 class TestEnvImpl:
     def test_meta_constant_size(self) -> None:
         """Root prompt size must be O(1) relative to chunk count, not chunk bytes."""
-        chunks_small = [
-            (_ref(f"s{i}", length=100), "x" * 100) for i in range(3)
-        ]
-        chunks_large = [
-            (_ref(f"l{i}", length=50_000), "y" * 50_000) for i in range(3)
-        ]
+        chunks_small = [(_ref(f"s{i}", length=100), "x" * 100) for i in range(3)]
+        chunks_large = [(_ref(f"l{i}", length=50_000), "y" * 50_000) for i in range(3)]
         env_small = EnvImpl(chunks_small)
         env_large = EnvImpl(chunks_large)
         prompt_small = root_prompt(env_small)
@@ -104,6 +100,7 @@ class TestRlmAnswer:
         sc.llm_query.side_effect = [map_resp]  # only one call before breach
         budget2 = Budget(subcalls=1)
         from contracts.execution import BudgetExceeded
+
         result = await rlm_answer("q", refs, env=object(), sc=sc, load_chunk=load, budget=budget2)  # type: ignore[arg-type]
         assert isinstance(result, BudgetExceeded)
         assert result.kind == "subcalls"

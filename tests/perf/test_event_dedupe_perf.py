@@ -10,6 +10,7 @@ validating that only filtered queries are issued (not full table scans).
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import pytest
 
@@ -28,7 +29,7 @@ class _TrackingSession:
     """Tracks executed SQL statements for assertion."""
 
     def __init__(self, seq_return=None):
-        self._queries: list[object] = []
+        self._queries: list[Any] = []
         self._seq_return = seq_return
 
     async def execute(self, stmt):

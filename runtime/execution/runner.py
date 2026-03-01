@@ -12,6 +12,7 @@ Design:
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any, Protocol
 
 from contracts.codec import pack_contract
@@ -83,9 +84,7 @@ async def run_plan(
             await _emit_node_event(append_event, plan.run_id, node.id, "failed", result)
         else:
             out_ref = result if isinstance(result, NodeRef) else None
-            await _emit_node_event(
-                append_event, plan.run_id, node.id, "finished", out_ref
-            )
+            await _emit_node_event(append_event, plan.run_id, node.id, "finished", out_ref)
 
     return outputs
 
@@ -106,7 +105,5 @@ async def _emit_node_event(
         in_ref=None,
         out_ref=None,
     )
-    try:
+    with contextlib.suppress(Exception):
         await append_event(NODE_EVENT_ID, NODE_EVENT_V, pack_contract(ev))
-    except Exception:
-        pass  # event emission is best-effort; never breaks plan execution

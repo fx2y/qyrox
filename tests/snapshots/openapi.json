@@ -578,8 +578,11 @@
         "enum": [
           "normalize",
           "model_call",
+          "code_exec",
           "tool_call",
           "mcp_call",
+          "reduce",
+          "artifact",
           "finalize"
         ],
         "title": "StepKind"

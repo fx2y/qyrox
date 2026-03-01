@@ -34,7 +34,12 @@ class TestNodeId:
 
 class TestTopoSort:
     def _node(self, kind: str, deps: tuple[str, ...], payload: dict) -> PlanNode:
-        return PlanNode(id=node_id(kind, deps, payload), kind=kind, deps=deps, payload=payload)
+        return PlanNode(
+            id=node_id(kind, deps, payload),
+            kind=kind,  # type: ignore[arg-type]
+            deps=deps,
+            payload=payload,
+        )
 
     def test_single_node(self) -> None:
         n = self._node("model", (), {})
@@ -43,14 +48,26 @@ class TestTopoSort:
 
     def test_linear_chain(self) -> None:
         n1 = self._node("model", (), {"i": 0})
-        n2 = PlanNode(id=node_id("code", (n1.id,), {"i": 1}), kind="code", deps=(n1.id,), payload={"i": 1})
+        n2 = PlanNode(
+            id=node_id("code", (n1.id,), {"i": 1}), kind="code", deps=(n1.id,), payload={"i": 1}
+        )
         result = topo_sort((n2, n1))  # reversed input order
         assert result == [n1, n2]
 
     def test_diamond(self) -> None:
         root = self._node("model", (), {})
-        left = PlanNode(id=node_id("tool", (root.id,), {"s": "L"}), kind="tool", deps=(root.id,), payload={"s": "L"})
-        right = PlanNode(id=node_id("tool", (root.id,), {"s": "R"}), kind="tool", deps=(root.id,), payload={"s": "R"})
+        left = PlanNode(
+            id=node_id("tool", (root.id,), {"s": "L"}),
+            kind="tool",
+            deps=(root.id,),
+            payload={"s": "L"},
+        )
+        right = PlanNode(
+            id=node_id("tool", (root.id,), {"s": "R"}),
+            kind="tool",
+            deps=(root.id,),
+            payload={"s": "R"},
+        )
         sink = PlanNode(
             id=node_id("reduce", (left.id, right.id), {}),
             kind="reduce",

@@ -1,0 +1,2 @@
+{"type": "reduce.input", "payload": {"note_count": 2}}
+{"type": "reduce.output", "payload": {"answer": "Architecture provides typed structural contracts; layers expose bounded ports.", "bullets": ["typed contracts", "bounded ports"], "refs": [{"blob_id": "golden_blob", "off": 0, "len": 50, "sha": "1aa408d6c93f363557aaf58c5e874d8b"}, {"blob_id": "golden_blob", "off": 50, "len": 50, "sha": "d971ca8992a9c65adba69d1709fe1179"}]}}

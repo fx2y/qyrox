@@ -18,7 +18,7 @@ import ast
 import traceback
 from typing import Any
 
-from contracts.codec import pack_contract
+from contracts.codec import pack_contract, parse_contract
 from contracts.errors import Blame, Err, Kind
 from contracts.execution import (
     CODE_PLAN_ID,
@@ -182,7 +182,7 @@ class MontyExecutor:
             if node.kind != "code":
                 continue
 
-            code_plan = CodePlan(**node.payload)
+            code_plan = parse_contract(CodePlan, node.payload)
             exec_err = await self._run_code(code_plan.code, ctx.run_id, node.id, impl)
             usage = Usage(
                 tokens_in=usage.tokens_in,

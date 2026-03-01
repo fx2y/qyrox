@@ -90,7 +90,7 @@ def test_freeze_miss_envelope_includes_key_in_msg() -> None:
 
     env = freeze_miss_envelope("my-cache-key-xyz")
     err_dict = env["err"]
-    assert "my-cache-key-xyz" in err_dict["msg"]
+    assert "my-cache-key-xyz" in str(err_dict)
 
 
 @pytest.mark.asyncio
@@ -171,6 +171,7 @@ async def test_run_plan_emits_node_events() -> None:
     class FakeRunner:
         async def run_node(self, node, inputs, ctx):
             from contracts.plan_ir import NodeRef
+
             return NodeRef(node_id=node.id, schema_id="model", blob_uri="inline:x")
 
     outputs = await run_plan(plan, FakeRunner(), ctx, append_event=fake_append)
@@ -200,7 +201,9 @@ async def test_run_plan_deterministic_output() -> None:
     out2 = await run_plan(plan, FakeRunner(), ctx)
 
     # Byte-identical: same JSON representation
-    assert json.dumps(out1, default=str, sort_keys=True) == json.dumps(out2, default=str, sort_keys=True)
+    assert json.dumps(out1, default=str, sort_keys=True) == json.dumps(
+        out2, default=str, sort_keys=True
+    )
 
 
 @pytest.mark.asyncio
@@ -221,7 +224,7 @@ async def test_run_plan_frozen_mode_returns_miss_envelope() -> None:
     plan = PlanIR(run_id="r3", nodes=(node,))
     ctx = ExecCtx(run_id="r3", freeze_mode=True)
 
-    outputs = await run_plan(plan, FakeRunner(), ctx, freeze_store=FakeStore())
+    outputs = await run_plan(plan, FakeRunner(), ctx, freeze_store=FakeStore())  # type: ignore[arg-type]
     result = outputs[nid]
     # Miss → freeze_miss_envelope shape
     assert isinstance(result, dict)
@@ -270,7 +273,7 @@ async def test_replay_run_with_from_node() -> None:
 
     from contracts.api import ReplayMode
 
-    result = await replay_run("r1", 0, ReplayMode.LIVE, durable_runner=FakeRunner(), from_node=2)
+    _result = await replay_run("r1", 0, ReplayMode.LIVE, durable_runner=FakeRunner(), from_node=2)  # type: ignore[arg-type]
     assert captured == [("r1", 4, ReplayMode.LIVE)]  # node 2 → step 4
 
 

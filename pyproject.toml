@@ -44,6 +44,7 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
     "slow: long-running process-level tests (e.g. kill harness); run with -m slow",
+    "rlm: RLM eval gate suite (benchmark/golden/replay/adapter); run with -m rlm or make rlm-eval",
 ]
 
 [tool.pyright]
