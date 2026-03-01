@@ -17,6 +17,7 @@ dependencies = [
     "dbos>=2.13",
     "mcp>=1.26.0",
     "orjson>=3.11.7",
+    "monty>=2026.2.18",
 ]
 
 [dependency-groups]

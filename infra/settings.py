@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     model_id: str = "openai:gpt-4.1-mini"
     openai_api_key: str | None = None
     deepseek_api_key: str | None = None
+    # Executor selection: "monty" (default, restricted sandbox) | "ptc" (full exec)
+    executor_backend: str = "monty"
+    # When True, MontyExecutor runs AST-based typecheck preflight before exec
+    monty_typecheck: bool = False
 
 
 @lru_cache
