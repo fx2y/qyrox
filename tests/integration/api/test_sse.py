@@ -125,3 +125,17 @@ async def test_sse_route_returns_404_for_missing_run():
         response = await client.get("/runs/run-1/events")
 
     assert response.status_code == 404
+
+
+async def test_sse_route_resume_via_query_param():
+    """last_event_id query param works as alias for Last-Event-ID header."""
+    app = _make_app(
+        _EventStore([_event(0, "run.started"), _event(1, "run.done")]),
+        _RunStore(_done_run()),
+    )
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        frames = await _read_sse(client, "/runs/run-1/events?last_event_id=0")
+
+    assert [frame["id"] for frame in frames] == ["1"]
+    assert frames[0]["event"] == "run.done"

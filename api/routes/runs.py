@@ -1,8 +1,8 @@
-"""Run routes: POST /runs, GET /runs/{run_id}. One usecase call per handler."""
+"""Run routes: POST /runs, GET /runs, GET /runs/{run_id}. One usecase call per handler."""
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from api.deps import (
     ensure_live_model_ready,
@@ -10,18 +10,35 @@ from api.deps import (
     get_run_store,
 )
 from contracts.agent import AGENT_CONTRACT_ID, RUN_INPUT_V, RunInput
-from contracts.api import RunCreateBody
+from contracts.api import RunCreateBody, RunListQuery, RunListView
 from contracts.base import ContractMeta
 from contracts.errors import Err, Kind
 from contracts.run import RunCreateResponse, RunSpec, RunStatus, RunView
 from infra.repos.run_repo import RunRepo
 from runtime.ports.durable import DurableRunner
 from runtime.usecases import get_run as uc_get_run
+from runtime.usecases import list_runs as uc_list_runs
 from runtime.usecases import submit_run as uc_submit_run
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
 _AGENT_META = ContractMeta(id=AGENT_CONTRACT_ID, v=RUN_INPUT_V)
+
+
+@router.get("", response_model=RunListView)
+async def list_runs(
+    status: list[RunStatus] = Query(default=[]),
+    q: str | None = None,
+    cursor: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    store: RunRepo = Depends(get_run_store),
+) -> RunListView:
+    """Paginated run list; supports status/text filter and keyset cursor."""
+    query = RunListQuery(status=tuple(status), q=q, cursor=cursor, limit=limit)
+    result = await uc_list_runs.list_runs(store, query)
+    if isinstance(result, Err):
+        raise HTTPException(status_code=500, detail=result.msg)
+    return result
 
 
 @router.post("", response_model=RunCreateResponse, status_code=201)

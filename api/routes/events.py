@@ -33,7 +33,7 @@ async def stream_run_events(
     event_store: EventRepo = Depends(get_event_store),
     run_store: RunRepo = Depends(get_run_store),
 ) -> EventSourceResponse:
-    """Stream typed events for a run via SSE. Supports Last-Event-ID reconnect."""
+    """Stream typed events for a run via SSE. Supports Last-Event-ID reconnect (header or query param)."""
     # Validate run exists before opening the stream
     run = await run_store.get_run(run_id)
     if run is None:
@@ -41,7 +41,10 @@ async def stream_run_events(
     if isinstance(run, Err):
         raise HTTPException(status_code=500, detail=run.msg)
 
+    # Header wins; query param last_event_id is the EventSource-compatible alias
     last_event_id = request.headers.get("Last-Event-ID")
+    if last_event_id is None:
+        last_event_id = request.query_params.get("last_event_id")
 
     async def _gen():
         async for chunk in gen_events(

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from contracts.api import StepView
+from contracts.api import StepDetailView, StepView
 from contracts.base import StoredEnvelope
 from contracts.codec import pack_contract
 from contracts.errors import Blame, Err, Kind
@@ -97,5 +97,33 @@ class StepRepo:
                     }
                 )
             return out
+        except Exception as exc:
+            return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))
+
+    async def get_step_row(self, run_id: str, step_idx: int) -> StepDetailView | None | Err:
+        """Return full step detail for a single (run_id, step_idx)."""
+        try:
+            row = (
+                await self._s.execute(
+                    select(StepRow).where(
+                        StepRow.run_id == run_id, StepRow.step_idx == step_idx
+                    )
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                return None
+            duration_ms: int | None = None
+            if row.started_at and row.ended_at:
+                duration_ms = int((row.ended_at - row.started_at).total_seconds() * 1000)
+            return StepDetailView(
+                run_id=row.run_id,
+                step_idx=row.step_idx,
+                kind=StepKind(row.kind),
+                started_at=row.started_at,
+                ended_at=row.ended_at,
+                duration_ms=duration_ms,
+                input=row.input,
+                output=row.output,
+            )
         except Exception as exc:
             return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))

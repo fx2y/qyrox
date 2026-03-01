@@ -1,5 +1,6 @@
 """API transport contracts: request/response shapes for REST endpoints."""
 
+from datetime import datetime
 from enum import StrEnum
 
 from contracts.base import ContractModel
@@ -21,10 +22,30 @@ class HealthResponse(ContractModel):
 
 
 class RunListItem(ContractModel):
-    """Minimal run summary for list responses."""
+    """Run summary for list responses; additive fields optional for backward compat."""
 
     run_id: str
     status: RunStatus
+    created_at: datetime | None = None
+    duration_ms: int | None = None  # wall-clock ms from first to last step
+    last_step_kind: StepKind | None = None
+    last_step_idx: int | None = None
+
+
+class RunListQuery(ContractModel):
+    """Filter + cursor params for GET /runs list."""
+
+    status: tuple[RunStatus, ...] = ()
+    q: str | None = None  # text search on run_id
+    cursor: str | None = None  # opaque keyset cursor (base64 encoded)
+    limit: int = 50
+
+
+class RunListView(ContractModel):
+    """Paginated run list response."""
+
+    items: tuple[RunListItem, ...]
+    next_cursor: str | None = None
 
 
 class StepView(ContractModel):
@@ -33,6 +54,19 @@ class StepView(ContractModel):
     run_id: str
     step_idx: int
     kind: StepKind
+
+
+class StepDetailView(ContractModel):
+    """Full step detail for GET /runs/{id}/steps/{idx}: timing + envelopes."""
+
+    run_id: str
+    step_idx: int
+    kind: StepKind
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    duration_ms: int | None = None
+    input: dict[str, object] | None = None   # StoredEnvelope body
+    output: dict[str, object] | None = None  # StoredEnvelope body
 
 
 class StepListView(ContractModel):

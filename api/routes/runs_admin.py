@@ -15,7 +15,7 @@ from api.deps import (
     resolve_durable_runner,
     get_step_store,
 )
-from contracts.api import ForkRequest, ReplayMode, ReplayRequest, TraceExportResponse
+from contracts.api import ForkRequest, ReplayMode, ReplayRequest, TraceExportResponse, TraceView
 from contracts.errors import Err
 from contracts.run import RunCreateResponse, RunStatus, RunView
 from infra.repos.artifact_repo import ArtifactRepo
@@ -25,6 +25,7 @@ from infra.repos.step_repo import StepRepo
 from runtime.tracing.export import export_run_trace
 from runtime.usecases.fork_run import fork_run
 from runtime.usecases.get_run import get_run
+from runtime.usecases.get_trace_content import get_trace_content
 from runtime.usecases.replay_run import replay_run
 
 router = APIRouter(prefix="/admin/runs", tags=["admin"])
@@ -103,3 +104,24 @@ async def admin_export_trace(
     if isinstance(uri, Err):
         raise HTTPException(status_code=500, detail=uri.msg)
     return TraceExportResponse(run_id=run_id, trace_uri=uri)
+
+
+@router.get("/{run_id}/trace/content", response_model=TraceView)
+async def admin_get_trace_content(
+    run_id: str,
+    run_store: RunRepo = Depends(get_run_store),
+    event_store: EventRepo = Depends(get_event_store),
+    step_store: StepRepo = Depends(get_step_store),
+) -> TraceView:
+    """Return inline trace JSON (events + status) without local file access."""
+    result = await get_trace_content(
+        run_id,
+        run_store=run_store,
+        event_store=event_store,
+        step_store=step_store,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if isinstance(result, Err):
+        raise HTTPException(status_code=500, detail=result.msg)
+    return result

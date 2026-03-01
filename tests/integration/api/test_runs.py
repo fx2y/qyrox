@@ -170,3 +170,46 @@ async def test_post_runs_phase3_status_persist_failure_is_500(session_factory, m
         resp = await client.post("/runs", json={"user_text": "q"})
 
     assert resp.status_code == 500
+
+
+async def test_get_runs_list_empty(session_factory):
+    """GET /runs returns empty list when no runs exist."""
+    runner = _FakeDurableRunner([])
+    app = _make_app(runner, session_factory)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get("/runs")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["items"] == []
+    assert body["next_cursor"] is None
+
+
+async def test_get_runs_list_after_post(session_factory):
+    """GET /runs returns the created run in the list."""
+    runner = _FakeDurableRunner([RunOutput(meta=_AGENT_META, answer="ok")])
+    app = _make_app(runner, session_factory)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        post_resp = await client.post("/runs", json={"user_text": "hello"})
+        run_id = post_resp.json()["run_id"]
+        list_resp = await client.get("/runs")
+
+    assert list_resp.status_code == 200
+    items = list_resp.json()["items"]
+    assert any(item["run_id"] == run_id for item in items)
+
+
+async def test_get_runs_list_status_filter(session_factory):
+    """GET /runs?status=DONE filters to only DONE runs."""
+    runner = _FakeDurableRunner([RunOutput(meta=_AGENT_META, answer="ok")])
+    app = _make_app(runner, session_factory)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        await client.post("/runs", json={"user_text": "q"})
+        resp = await client.get("/runs", params={"status": "DONE"})
+
+    assert resp.status_code == 200
+    for item in resp.json()["items"]:
+        assert item["status"] == "DONE"
