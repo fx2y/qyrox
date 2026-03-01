@@ -1,70 +1,95 @@
-"""C5A RLM core loop: retrieve → map → reduce → FinalAnswer.
+"""C5A/C5C RLM core loop: retrieve → map → reduce → FinalAnswer.
 
 Terminates ONLY via FinalAnswer (typed) or BudgetExceeded (hard error).
 No implicit termination. Provenance enforced via field validators on Note/Synthesis.
 
 Loop discipline (snippet c5s15):
-  refs = retrieve(q, env)
+  refs = retrieve(q) or use provided refs
   notes = [map_chunk(sc, load(r), r) for r in refs]
   return reduce_notes(sc, notes)
+
+C5C.3: RetrievePort wires retrieval into the loop; map subset only.
+C5C.4: BudgetExceeded.where='rlm.subcall' on depth/count breach.
+C5C.5: Optional freeze_store+run_id memoizes subcall outputs for replay.
 """
 
 from __future__ import annotations
 
 from contracts.chunk import ChunkRef
-from contracts.codec import pack_contract, parse_contract
 from contracts.execution import Budget, BudgetExceeded, Usage
-from contracts.rlm import (
-    FinalAnswer,
-    Note,
-    Synthesis,
-)
-from runtime.ports.rlm import EnvPort, SubcallPort
+from contracts.rlm import FinalAnswer
+from runtime.ports.rlm import EnvPort, RetrievePort, SubcallPort
+from runtime.usecases.rlm_map_reduce import map_chunk, reduce_notes
 
-MAP_PROMPT = "Extract task-relevant facts only. Return Note JSON with refs. No uncited claims."
-REDUCE_PROMPT = (
-    "Synthesize Notes into Synthesis JSON. Dedup facts. Cite refs. Do not invent claims."
-)
+__all__ = ["map_chunk", "reduce_notes", "rlm_answer"]
 
 
-def _check_budget(used: Usage, limit: Budget, where: str) -> BudgetExceeded | None:
-    """Return BudgetExceeded if subcall depth or count exceeded."""
+def _check_budget(used: Usage, limit: Budget) -> BudgetExceeded | None:
+    """Return BudgetExceeded(where='rlm.subcall') if subcall depth or count exceeded."""
     if limit.depth > 0 and used.depth > limit.depth:
-        return BudgetExceeded(kind="depth", limit=limit.depth, used=used.depth, where=where)
+        return BudgetExceeded(
+            kind="depth", limit=limit.depth, used=used.depth, where="rlm.subcall"
+        )
     if limit.subcalls > 0 and used.subcalls > limit.subcalls:
         return BudgetExceeded(
-            kind="subcalls", limit=limit.subcalls, used=used.subcalls, where=where
+            kind="subcalls", limit=limit.subcalls, used=used.subcalls, where="rlm.subcall"
         )
     return None
 
 
-async def map_chunk(
+async def _map_with_freeze(
     sc: SubcallPort,
     text: str,
     ref: ChunkRef,
-) -> Note:
-    """Map one chunk to a Note with provenance. Injects ref into note.refs."""
-    raw_str = await sc.llm_query(f"{MAP_PROMPT}\n{text}")
+    freeze_store: object | None,
+    run_id: str,
+) -> object:  # Note
+    """Map one chunk; memoize output in freeze store if provided (C5C.5)."""
+    from runtime.usecases.rlm_map_reduce import map_chunk as _map_chunk
+
+    if freeze_store is None:
+        return await _map_chunk(sc, text, ref)
+
+    from contracts.codec import pack_contract, parse_contract
+    from contracts.rlm import Note
+    from runtime.execution.freeze import freeze_get_subcall, freeze_put_subcall, subcall_key
+
+    # Key includes ref.sha so same chunk → same freeze entry
+    key = subcall_key(f"map:{ref.sha}:{text[:64]}")
+    cached = await freeze_get_subcall(freeze_store, run_id, key)
+    if cached is not None:
+        import json
+        return parse_contract(Note, json.loads(cached))
+    note = await _map_chunk(sc, text, ref)
     import json
-
-    raw = json.loads(raw_str)
-    note = parse_contract(Note, raw)
-    # Ensure chunk ref is present even if model omitted it
-    refs_with_self = tuple({r.sha: r for r in (*note.refs, ref)}.values())
-    return Note(facts=note.facts, refs=refs_with_self)
+    await freeze_put_subcall(freeze_store, run_id, key, json.dumps(pack_contract(note)))
+    return note
 
 
-async def reduce_notes(
+async def _reduce_with_freeze(
     sc: SubcallPort,
-    notes: tuple[Note, ...],
-) -> Synthesis:
-    """Reduce multiple Notes into a Synthesis. Validates provenance."""
+    notes: tuple[object, ...],
+    freeze_store: object | None,
+    run_id: str,
+) -> object:  # Synthesis
+    from runtime.usecases.rlm_map_reduce import reduce_notes as _reduce_notes
+
+    if freeze_store is None:
+        return await _reduce_notes(sc, notes)  # type: ignore[arg-type]
+
     import json
 
-    packed = json.dumps([pack_contract(n) for n in notes])
-    raw_str = await sc.llm_query(f"{REDUCE_PROMPT}\n{packed}")
-    raw = json.loads(raw_str)
-    return parse_contract(Synthesis, raw)
+    from contracts.codec import pack_contract, parse_contract
+    from contracts.rlm import Synthesis
+    from runtime.execution.freeze import freeze_get_subcall, freeze_put_subcall, subcall_key
+
+    key = subcall_key(f"reduce:{json.dumps([pack_contract(n) for n in notes], sort_keys=True)}")  # type: ignore[arg-type]
+    cached = await freeze_get_subcall(freeze_store, run_id, key)
+    if cached is not None:
+        return parse_contract(Synthesis, json.loads(cached))
+    synthesis = await _reduce_notes(sc, notes)  # type: ignore[arg-type]
+    await freeze_put_subcall(freeze_store, run_id, key, json.dumps(pack_contract(synthesis)))
+    return synthesis
 
 
 async def rlm_answer(
@@ -76,33 +101,47 @@ async def rlm_answer(
     load_chunk: object,  # async (ChunkRef) -> str
     budget: Budget = Budget(),
     used: Usage | None = None,
+    retrieve: RetrievePort | None = None,  # C5C.3: optional retrieval seam
+    freeze_store: object | None = None,   # C5C.5: optional IoFreezeStore for subcall memoization
+    run_id: str = "",
 ) -> FinalAnswer | BudgetExceeded:
-    """RLM answer loop: retrieve → map → reduce → FinalAnswer.
+    """RLM answer loop: [retrieve →] map → reduce → FinalAnswer.
 
-    Terminates via FinalAnswer (success) or BudgetExceeded (hard error).
+    retrieve: if provided, query retrieval system first to get/trim refs (C5C.3).
+    freeze_store+run_id: if provided, subcall outputs are memoized for replay (C5C.5).
+
+    Terminates via FinalAnswer (success) or BudgetExceeded(where='rlm.subcall') (C5C.4).
     load_chunk: async callable (ChunkRef) -> str; injected for testability.
-
-    Budget guards: depth + subcalls checked before each map/reduce subcall.
     """
+    from contracts.codec import pack_contract
+
     used = used or Usage()
 
-    if breach := _check_budget(used, budget, "rlm.answer"):
+    # C5C.3: retrieve refs from index if RetrievePort provided
+    if retrieve is not None:
+        from contracts.errors import Err
+        retrieved = await retrieve.retrieve_refs(query)
+        if not isinstance(retrieved, Err) and retrieved:
+            refs = tuple(retrieved)
+
+    if breach := _check_budget(used, budget):
         return breach
 
     # Map phase: one Note per chunk ref
-    notes: list[Note] = []
+    notes: list[object] = []
     for ref in refs:
         used = Usage(**{**pack_contract(used), "subcalls": used.subcalls + 1})
-        if breach := _check_budget(used, budget, "rlm.map"):
+        if breach := _check_budget(used, budget):
             return breach
         text = await load_chunk(ref)  # type: ignore[operator]
-        note = await map_chunk(sc, text, ref)
+        note = await _map_with_freeze(sc, text, ref, freeze_store, run_id)
         notes.append(note)
 
     # Reduce phase
     used = Usage(**{**pack_contract(used), "subcalls": used.subcalls + 1})
-    if breach := _check_budget(used, budget, "rlm.reduce"):
+    if breach := _check_budget(used, budget):
         return breach
 
-    synthesis = await reduce_notes(sc, tuple(notes))
-    return FinalAnswer(synthesis=synthesis)
+    synthesis = await _reduce_with_freeze(sc, tuple(notes), freeze_store, run_id)
+
+    return FinalAnswer(synthesis=synthesis)  # type: ignore[arg-type]

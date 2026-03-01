@@ -59,3 +59,46 @@ async def maybe_frozen(
             return freeze_miss_envelope(key)
         return hit
     return hit if hit is not None else await live_fn()  # type: ignore[operator]
+
+
+def subcall_key(prompt: str) -> str:
+    """Stable freeze key for a subcall (map/reduce LLM call). Namespace: 'subcall'.
+
+    Deterministic: same prompt → same 32-char hex key. No collision with model/tool keys.
+    """
+    return call_key("subcall", {"prompt": prompt})
+
+
+async def freeze_get_subcall(
+    freeze_store: object,  # IoFreezeStore port
+    run_id: str,
+    key: str,
+) -> str | None:
+    """Return frozen subcall output string, or None on cache miss.
+
+    Reads from io_freeze table at step_idx=0 (subcall namespace is flat per run_id+key).
+    """
+    from contracts.base import StoredEnvelope
+
+    hit = await freeze_store.get_freeze(run_id, 0, key)  # type: ignore[attr-defined]
+    if hit is None:
+        return None
+    if isinstance(hit, StoredEnvelope):
+        return hit.body.get("output")  # type: ignore[return-value]
+    return None
+
+
+async def freeze_put_subcall(
+    freeze_store: object,  # IoFreezeStore port
+    run_id: str,
+    key: str,
+    output: str,
+) -> None:
+    """Persist a subcall output string in the freeze store.
+
+    Idempotent: IoFreezeRepo ignores duplicate writes (unique PK guard).
+    """
+    from contracts.base import StoredEnvelope
+
+    envelope = StoredEnvelope(schema_id="subcall.freeze", schema_v=1, body={"output": output})
+    await freeze_store.put_freeze(run_id, 0, key, envelope)  # type: ignore[attr-defined]

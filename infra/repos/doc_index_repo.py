@@ -4,6 +4,7 @@ Table: chunk_index (doc_id PK + chunk_sha PK, chunk_ref JSONB, summary, summary_
 summary_tsv: PostgreSQL tsvector, GIN-indexed. Updated on upsert via to_tsvector().
 search_refs: deterministic order — rank DESC, chunk_ref ASC (stable tie-break).
 get_or_make_summary: cache-first; zero new rows on same (doc_id, chunk_sha) input.
+Counters: cache_hits/cache_misses tracked per DocIndexRepo instance (C5B.4).
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ from infra.db.models import ChunkIndexRow
 class DocIndexRepo:
     def __init__(self, session: AsyncSession) -> None:
         self._s = session
+        self.cache_hits: int = 0
+        self.cache_misses: int = 0
 
     async def upsert_summary(
         self,
@@ -110,13 +113,16 @@ class DocIndexRepo:
     ) -> str | Err:
         """Cache-first summary fetch. Zero new rows on same (doc_id, chunk_sha) input.
 
+        Tracks cache_hits/cache_misses per instance for instrumentation (C5B.4).
         Implements snippet c5s09 pattern.
         """
         hit = await self.get_summary(doc_id, ref.sha)
         if isinstance(hit, Err):
             return hit
         if hit is not None:
+            self.cache_hits += 1
             return hit
+        self.cache_misses += 1
         summary = await make()  # type: ignore[operator]
         err = await self.upsert_summary(doc_id, ref, summary)
         if isinstance(err, Err):
