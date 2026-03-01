@@ -41,6 +41,14 @@ class Settings(BaseSettings):
     executor_backend: str = "monty"
     # When True, MontyExecutor runs AST-based typecheck preflight before exec
     monty_typecheck: bool = False
+    # Optional hard caps (0 disables dimension).
+    budget_tokens: int = 0
+    budget_steps: int = 0
+    budget_tool_calls: int = 0
+    budget_bytes: int = 0
+    budget_depth: int = 0
+    budget_subcalls: int = 0
+    budget_watermark_ratio: float = 0.8
 
 
 @lru_cache

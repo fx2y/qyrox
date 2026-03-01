@@ -9,6 +9,7 @@ Idempotency: DB inserts use ON CONFLICT DO NOTHING (step_idx/seq are unique PKs)
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -22,6 +23,7 @@ from contracts.base import StoredEnvelope
 from contracts.codec import pack_contract, pack_stored, parse_contract
 from contracts.errors import Blame, Err, Kind
 from contracts.events import EventEnvelope
+from contracts.execution import Budget, CodePlan, ExecCtx, ExecResult, Usage
 from contracts.model_call import MODEL_CALL_ID, MODEL_CALL_V, ModelCallRecord
 from contracts.run import RunStatus
 from contracts.step import (
@@ -36,6 +38,8 @@ from contracts.step import (
 from contracts.tool_call import TOOL_CALL_ID, TOOL_CALL_V, ToolCallRecord
 from infra.db.models import ArtifactRow, EventRow, IoFreezeRow, RunRow, StepRow
 from infra.dbos import _ctx
+from infra.settings import get_settings
+from runtime.execution.budget import check_budget, watermark_hits
 from runtime.execution.freeze import call_key as _call_key
 
 # ─── helpers ──────────────────────────────────────────────────────────────────
@@ -51,6 +55,40 @@ def _pack_step_input(kind: StepKind, data: dict) -> dict:
 
 def _pack_step_output(data: dict, err: Err | None = None) -> dict:
     return pack_contract(pack_stored(STEP_SPEC_ID, STEP_SPEC_V, StepOutput(data=data, err=err)))
+
+
+def _budget_from_settings() -> Budget:
+    s = get_settings()
+    return Budget(
+        tokens=s.budget_tokens,
+        steps=s.budget_steps,
+        tool_calls=s.budget_tool_calls,
+        bytes=s.budget_bytes,
+        depth=s.budget_depth,
+        subcalls=s.budget_subcalls,
+    )
+
+
+def _extract_code_plan(answer: str | None) -> CodePlan | None:
+    """Best-effort code-plan extraction from fenced python answer blocks."""
+    if not answer or "```python" not in answer:
+        return None
+    start = answer.find("```python")
+    if start < 0:
+        return None
+    start += len("```python")
+    end = answer.find("```", start)
+    if end < 0:
+        return None
+    code = answer[start:end].strip()
+    if not code:
+        return None
+    return CodePlan(code=code)
+
+
+def _infer_tool_names(code: str) -> list[str]:
+    names = sorted(set(re.findall(r"\btool_([A-Za-z_][A-Za-z0-9_]*)\b", code)))
+    return [n for n in names if n]
 
 
 async def _insert_step_row(
@@ -251,15 +289,35 @@ async def step_model_call(
         }
         for tc in run_result.tool_calls
     ]
+    answer_text = result.answer if isinstance(result, RunOutput) else None
+    code_plan = _extract_code_plan(answer_text)
+    budget_limit = _budget_from_settings()
+    usage_now = Usage(
+        tokens_in=max(0, len(user_text) // 4),
+        tokens_out=max(0, len(answer_text or "") // 4),
+        tool_calls=len(tool_calls_list),
+        tool_bytes=sum(
+            len(json.dumps(tc["out_payload"], default=str))
+            for tc in tool_calls_list
+            if tc.get("out_payload") is not None
+        ),
+        steps=1,
+    )
+    if breach := check_budget(budget_limit, usage_now, "node.model"):
+        result = breach.as_err()
+        tool_calls_list = []
+        code_plan = None
+
+    is_err = isinstance(result, Err)
     result_dict: dict = {
         "answer": result.answer if isinstance(result, RunOutput) else None,
         "tool_calls": tool_calls_list,
         "raw_json": run_result.raw_json,
         "err": pack_contract(result) if isinstance(result, Err) else None,
+        "code_plan": pack_contract(code_plan) if code_plan is not None else None,
     }
 
     # Record step row + artifact + cache freeze output
-    is_err = isinstance(result, Err)
     async with _ctx.session_ctx() as s:
         in_dict = _pack_step_input(StepKind.MODEL_CALL, {"model_id": model_id})
         out_dict = _pack_step_output(
@@ -314,6 +372,21 @@ async def step_model_call(
         )
         await s.execute(stmt2)
 
+        s_cfg = get_settings()
+        for kind, used, limit in watermark_hits(
+            budget_limit, usage_now, ratio=s_cfg.budget_watermark_ratio
+        ):
+            await _append_event_row(
+                s,
+                run_id,
+                "budget.watermark",
+                {
+                    "where": "node.model",
+                    "kind": kind,
+                    "used": used,
+                    "limit": limit,
+                },
+            )
         await _append_event_row(
             s, run_id, "step.done", {"step_idx": step_idx, "kind": "model_call"}
         )
@@ -437,30 +510,95 @@ async def step_code_exec(
     run_id: str,
     step_idx: int,
     code_json: str,  # JSON-serialized CodePlan
-    result_json: str,  # JSON-serialized ExecResult
-    err_json: str | None,
-) -> None:
-    """Record a CODE_EXEC step row + audit artifact. All args are JSON primitives.
+    result_json: str | None = None,  # JSON-serialized ExecResult
+    err_json: str | None = None,
+    freeze_mode: bool = False,
+) -> str:
+    """Execute (optional) + record a CODE_EXEC step row + audit artifact."""
+    from contracts.execution import CODE_PLAN_ID, CODE_PLAN_V
+    from contracts.plan_ir import PlanIR, PlanNode, node_id
+    from infra.executor.monty_runner import MontyExecutor
+    from infra.executor.ptc_runner import PTCExecutor
+    from infra.executor.selector import ExecutorSelector
+    from infra.executor.tool_bridge import InfraToolBridge
+    from infra.repos.artifact_repo import ArtifactRepo
 
-    Idempotent via ON CONFLICT DO NOTHING on (run_id, step_idx).
-    """
-    from contracts.execution import (
-        CODE_PLAN_ID,
-        CODE_PLAN_V,
-        CodePlan,
-        ExecResult,
-    )
+    settings = get_settings()
+    budget_limit = _budget_from_settings()
+    code_plan = CodePlan(code="")
 
-    code_plan = parse_contract(CodePlan, json.loads(code_json))
-    exec_result = parse_contract(ExecResult, json.loads(result_json))
-    err = parse_contract(Err, json.loads(err_json)) if err_json else None
+    try:
+        code_plan = parse_contract(CodePlan, json.loads(code_json))
+    except Exception as exc:
+        fail_err = Err(
+            kind=Kind.VALIDATION,
+            retryable=False,
+            blame=Blame.USER,
+            msg=f"invalid code_json payload: {exc}",
+        )
+        exec_result = ExecResult(run_id=run_id, node_outputs={}, usage=Usage(), err=fail_err)
+        result_json = json.dumps(pack_contract(exec_result))
+        err_json = json.dumps(pack_contract(fail_err))
 
-    code_meta = pack_stored(CODE_PLAN_ID, CODE_PLAN_V, code_plan)
+    backend_used = settings.executor_backend.lower()
+    bridge: InfraToolBridge | None = None
 
     async with _ctx.session_ctx() as s:
-        in_env = _pack_step_input(StepKind.CODE_EXEC, {"language": code_plan.language})
+        if result_json is None:
+            artifact_repo = ArtifactRepo(s)
+            bridge = InfraToolBridge(
+                budget=budget_limit,
+                watermark_ratio=settings.budget_watermark_ratio,
+            )
+            tool_names = _infer_tool_names(code_plan.code)
+            ptc = PTCExecutor(bridge=bridge, artifact_store=artifact_repo, tool_names=tool_names)
+            monty = MontyExecutor(
+                bridge=bridge,
+                artifact_store=artifact_repo,
+                run_typecheck=settings.monty_typecheck,
+            )
+            selector = ExecutorSelector(monty=monty, ptc=ptc)
+
+            code_payload = pack_contract(code_plan)
+            code_node = PlanNode(
+                id=node_id("code", (), code_payload),
+                kind="code",
+                deps=(),
+                payload=code_payload,
+            )
+            plan = PlanIR(run_id=run_id, nodes=(code_node,))
+            ctx = ExecCtx(run_id=run_id, freeze_mode=freeze_mode, budget=budget_limit)
+
+            if backend_used == "ptc":
+                exec_result = await ptc.execute(plan, ctx)
+            elif backend_used in ("monty", "selector"):
+                exec_result = await selector.execute(plan, ctx)
+                backend_used = "selector" if backend_used == "selector" else backend_used
+            else:
+                invalid = Err(
+                    kind=Kind.VALIDATION,
+                    retryable=False,
+                    blame=Blame.SYS,
+                    msg=f"invalid executor_backend={settings.executor_backend!r}",
+                )
+                exec_result = ExecResult(run_id=run_id, node_outputs={}, usage=Usage(), err=invalid)
+            result_json = json.dumps(pack_contract(exec_result))
+            err_json = json.dumps(pack_contract(exec_result.err)) if exec_result.err else None
+
+        exec_result = parse_contract(ExecResult, json.loads(result_json))
+        err = parse_contract(Err, json.loads(err_json)) if err_json else exec_result.err
+        code_meta = pack_stored(CODE_PLAN_ID, CODE_PLAN_V, code_plan)
+
+        in_env = _pack_step_input(
+            StepKind.CODE_EXEC,
+            {"language": code_plan.language, "backend": backend_used},
+        )
         out_env = _pack_step_output(
-            {"node_outputs": exec_result.node_outputs, "usage": pack_contract(exec_result.usage)},
+            {
+                "node_outputs": exec_result.node_outputs,
+                "usage": pack_contract(exec_result.usage),
+                "backend": backend_used,
+            },
             err,
         )
         await _insert_step_row(
@@ -481,4 +619,34 @@ async def step_code_exec(
                 meta=pack_contract(code_meta),
             )
         )
+        for kind, used, limit in watermark_hits(
+            budget_limit,
+            exec_result.usage,
+            ratio=settings.budget_watermark_ratio,
+        ):
+            await _append_event_row(
+                s,
+                run_id,
+                "budget.watermark",
+                {
+                    "where": "node.code",
+                    "kind": kind,
+                    "used": used,
+                    "limit": limit,
+                },
+            )
+        if bridge is not None:
+            for kind, used, limit in bridge.drain_watermarks():
+                await _append_event_row(
+                    s,
+                    run_id,
+                    "budget.watermark",
+                    {
+                        "where": "executor.tool_bridge",
+                        "kind": kind,
+                        "used": used,
+                        "limit": limit,
+                    },
+                )
         await _append_event_row(s, run_id, "step.done", {"step_idx": step_idx, "kind": "code_exec"})
+    return result_json

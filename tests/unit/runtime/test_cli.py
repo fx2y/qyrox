@@ -182,3 +182,29 @@ def test_cmd_trace_calls_admin_route(monkeypatch, capsys) -> None:
     assert calls == ["http://localhost:8000/admin/runs/run-1/trace"]
     out = capsys.readouterr().out.strip()
     assert json.loads(out)["trace_uri"].endswith("run-1.jsonl")
+
+
+def test_cmd_replay_sends_from_node_idx_when_provided(monkeypatch) -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_post(url: str, json: dict[str, object], timeout: int) -> _Response:
+        calls.append((url, json))
+        return _Response({"run_id": "run-1", "status": "DONE"})
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    code = cli.cmd_replay("http://localhost:8000", "run-1", from_step=0, from_node=3)
+    assert code == 0
+    assert calls[0][1]["from_node_idx"] == 3
+
+
+def test_cmd_fork_sends_from_node_idx_when_provided(monkeypatch) -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_post(url: str, json: dict[str, object], timeout: int) -> _Response:
+        calls.append((url, json))
+        return _Response({"run_id": "run-2", "status": "DONE"})
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    code = cli.cmd_fork("http://localhost:8000", "run-1", from_step=2, from_node=4)
+    assert code == 0
+    assert calls[0][1]["from_node_idx"] == 4

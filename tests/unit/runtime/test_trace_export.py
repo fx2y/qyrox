@@ -62,6 +62,9 @@ class _ArtifactStore:
     async def append_artifact(self, run_id: str, blob_uri: str, meta: StoredEnvelope):
         return "a1"
 
+    async def get_artifact(self, run_id: str, blob_uri: str):
+        return None
+
     async def list_artifacts(self, run_id: str):
         return [{"artifact_id": "a1", "run_id": run_id, "blob_uri": "inline:a1", "meta": {}}]
 

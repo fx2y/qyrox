@@ -59,6 +59,7 @@ async def admin_replay_run(
         body.from_step_idx,
         body.mode,
         durable_runner=durable_runner,
+        from_node=body.from_node_idx,
     )
     if isinstance(result, Err):
         raise HTTPException(status_code=500, detail=result.msg)
@@ -75,6 +76,7 @@ async def admin_fork_run(
         body.from_step_idx,
         durable_runner=durable_runner,
         new_run_id=body.new_run_id,
+        from_node=body.from_node_idx,
     )
     if isinstance(result, Err):
         raise HTTPException(status_code=500, detail=result.msg)

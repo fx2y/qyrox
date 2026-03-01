@@ -12,10 +12,10 @@ Design:
 
 from __future__ import annotations
 
-import contextlib
 from typing import Any, Protocol
 
 from contracts.codec import pack_contract
+from contracts.errors import Err
 from contracts.events import NODE_EVENT_ID, NODE_EVENT_V, NodeEvent
 from contracts.execution import ExecCtx
 from contracts.plan_ir import NodeRef, PlanIR, PlanNode
@@ -53,7 +53,10 @@ async def run_plan(
     ordered = topo_sort(plan.nodes)
     outputs: dict[str, NodeRef | dict[str, object]] = {}
 
-    for node in ordered:
+    if ctx.freeze_mode and freeze_store is None:
+        raise RuntimeError("freeze_mode=True requires freeze_store")
+
+    for step_idx, node in enumerate(ordered):
         inputs = {dep: outputs[dep] for dep in node.deps if dep in outputs}  # type: ignore[misc]
 
         await _emit_node_event(append_event, plan.run_id, node.id, "started", inputs)
@@ -69,18 +72,15 @@ async def run_plan(
                 key,
                 freeze_store,
                 _live,
+                run_id=plan.run_id,
+                step_idx=step_idx,
             )
         else:
             result = await _live()
 
         outputs[node.id] = result  # type: ignore[assignment]
 
-        if isinstance(result, dict) and result.get("kind") in (
-            "validation",
-            "model",
-            "db",
-            "unknown",
-        ):
+        if _is_failure_result(result):
             await _emit_node_event(append_event, plan.run_id, node.id, "failed", result)
         else:
             out_ref = result if isinstance(result, NodeRef) else None
@@ -99,11 +99,54 @@ async def _emit_node_event(
     """Emit typed NodeEvent via append_event callback; no-op if callback is None."""
     if append_event is None:
         return
+    in_ref = _first_input_ref(payload) if state == "started" else None
+    out_ref = _node_ref_payload(payload) if state == "finished" else None
     ev = NodeEvent(
         node_id=node_id,
         state=state,  # type: ignore[arg-type]
-        in_ref=None,
-        out_ref=None,
+        in_ref=in_ref,
+        out_ref=out_ref,
     )
-    with contextlib.suppress(Exception):
-        await append_event(NODE_EVENT_ID, NODE_EVENT_V, pack_contract(ev))
+    try:
+        append_result = await append_event(NODE_EVENT_ID, NODE_EVENT_V, pack_contract(ev))
+    except Exception as exc:
+        raise RuntimeError(f"append_event failed for node={node_id} state={state}: {exc}") from exc
+    if isinstance(append_result, Err):
+        raise RuntimeError(
+            f"append_event failed for node={node_id} state={state}: {append_result.msg}"
+        )
+
+
+def _node_ref_payload(value: Any) -> dict[str, object] | None:
+    if isinstance(value, NodeRef):
+        return pack_contract(value)
+    if isinstance(value, dict) and {
+        "node_id",
+        "schema_id",
+        "blob_uri",
+    }.issubset(value.keys()):
+        return value
+    return None
+
+
+def _first_input_ref(payload: Any) -> dict[str, object] | None:
+    if not isinstance(payload, dict):
+        return None
+    for dep in sorted(payload):
+        ref = _node_ref_payload(payload[dep])
+        if ref is not None:
+            return ref
+    return None
+
+
+def _is_failure_result(result: Any) -> bool:
+    if not isinstance(result, dict):
+        return False
+    if isinstance(result.get("kind"), str) and isinstance(result.get("msg"), str):
+        return True
+    err = result.get("err")
+    return (
+        isinstance(err, dict)
+        and isinstance(err.get("kind"), str)
+        and isinstance(err.get("msg"), str)
+    )

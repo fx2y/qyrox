@@ -47,6 +47,9 @@ async def maybe_frozen(
     key: str,
     freeze_store: object,  # IoFreezeStore-compatible; avoid circular import
     live_fn: object,  # async callable → result
+    *,
+    run_id: str,
+    step_idx: int = 0,
 ) -> object:
     """Freeze oracle: return stored hit in 'frozen' mode; call live_fn otherwise.
 
@@ -54,12 +57,34 @@ async def maybe_frozen(
     live_fn: async zero-arg callable that produces the live result.
     Returns freeze hit (if frozen) or freeze_miss_envelope(); never raw None in frozen mode.
     """
-    hit = await freeze_store.get_freeze(key, 0, key)  # type: ignore[attr-defined]
+    from contracts.base import StoredEnvelope
+    from contracts.errors import Err
+
+    def _unpack(hit_obj: object) -> object:
+        if isinstance(hit_obj, StoredEnvelope):
+            body = hit_obj.body
+            if isinstance(body, dict) and "value" in body:
+                return body["value"]
+            return body
+        return hit_obj
+
+    hit = await freeze_store.get_freeze(run_id, step_idx, key)  # type: ignore[attr-defined]
+    if isinstance(hit, Err):
+        return freeze_miss_envelope(key)
+
     if mode == "frozen":
         if hit is None:
             return freeze_miss_envelope(key)
-        return hit
-    return hit if hit is not None else await live_fn()  # type: ignore[operator]
+        return _unpack(hit)
+    if hit is not None:
+        return _unpack(hit)
+
+    result = await live_fn()  # type: ignore[operator]
+    envelope = StoredEnvelope(schema_id="freeze.node_result", schema_v=1, body={"value": result})
+    put_res = await freeze_store.put_freeze(run_id, step_idx, key, envelope)  # type: ignore[attr-defined]
+    if isinstance(put_res, Err):
+        return freeze_miss_envelope(key)
+    return result
 
 
 def subcall_key(prompt: str) -> str:

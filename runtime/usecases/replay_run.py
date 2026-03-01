@@ -10,6 +10,7 @@ from __future__ import annotations
 from contracts.agent import RunOutput
 from contracts.api import ReplayMode
 from contracts.errors import Err
+from contracts.execution import PLAN_NODE_BASE_STEP
 from runtime.ports.durable import DurableRunner
 
 
@@ -41,4 +42,4 @@ def _node_to_step(node_idx: int) -> int:
     """
     if node_idx < 0:
         raise ValueError(f"from_node must be >= 0; got {node_idx}")
-    return node_idx + 2  # preamble: step 0 = normalize, step 1 = model_call
+    return node_idx + PLAN_NODE_BASE_STEP

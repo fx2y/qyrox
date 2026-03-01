@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from contracts.errors import Err
-from contracts.execution import ExecCtx, ExecResult
+from contracts.execution import Budget, ExecCtx, ExecResult
 from contracts.plan_ir import PlanIR, PlanNode, node_id
 
 # ─── Fakes (shared with ptc_runner tests) ─────────────────────────────────────
@@ -31,6 +31,13 @@ class FakeArtifactStore:
     async def append_artifact(self, run_id: str, blob_uri: str, meta: object) -> str:
         self.artifacts.append((run_id, blob_uri, meta))
         return blob_uri
+
+    async def list_artifacts(self, run_id: str) -> list[dict[str, object]]:
+        return [
+            {"run_id": rid, "blob_uri": uri, "meta": meta}
+            for rid, uri, meta in self.artifacts
+            if rid == run_id
+        ]
 
     async def get_artifact(self, run_id: str, uri: str) -> object:
         return None
@@ -253,6 +260,25 @@ async def test_monty_sequential_tool_calls_ordered() -> None:
     for i, (name, args) in enumerate(bridge.calls):
         assert name == "t"
         assert args["i"] == i
+
+
+@pytest.mark.asyncio
+async def test_monty_tool_budget_breach_returns_validation_err() -> None:
+    """Monty enforces tool_calls cap via host tool shim."""
+    from infra.executor.monty_runner import MontyExecutor
+
+    bridge = FakeToolBridge()
+    store = FakeArtifactStore()
+    code = "await tool(name='t', args={'i': 1})\nawait tool(name='t', args={'i': 2})"
+
+    executor = MontyExecutor(bridge=bridge, artifact_store=store)
+    plan = _make_plan(code, run_id="run-budget")
+    ctx = ExecCtx(run_id="run-budget", budget=Budget(tool_calls=1))
+    result = await executor.execute(plan, ctx)
+
+    assert result.err is not None
+    assert result.err.kind == "validation"
+    assert "budget.tool_calls exceeded" in result.err.msg
 
 
 # ─── C4C.5: Host func allowlist enforcement ───────────────────────────────────

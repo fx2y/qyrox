@@ -15,6 +15,7 @@ Tradeoffs (C4B scope):
 
 from __future__ import annotations
 
+import json
 import traceback
 from typing import Any
 
@@ -31,6 +32,8 @@ from contracts.execution import (
     Usage,
 )
 from contracts.plan_ir import NodeRef, PlanIR
+from runtime.execution.budget import add_usage, check_budget
+from runtime.execution.plan import topo_sort
 
 
 def _split_chunks(code: str) -> list[str]:
@@ -48,17 +51,25 @@ def _split_chunks(code: str) -> list[str]:
     return chunks or [code]
 
 
-def _make_tool_shim(name: str, bridge: Any) -> Any:
+def _make_tool_shim(name: str, bridge: Any, on_tool_call: Any | None = None) -> Any:
     """Return an async callable tool_<name> backed by bridge.call."""
 
     async def shim(**kwargs: object) -> dict[str, object]:
-        return await bridge.call(name, dict(kwargs))
+        result = await bridge.call(name, dict(kwargs))
+        if on_tool_call is not None:
+            on_tool_call(result)
+        return result
 
     shim.__name__ = f"tool_{name}"
     return shim
 
 
-def _build_namespace(bridge: Any, tool_names: list[str]) -> dict[str, Any]:
+def _build_namespace(
+    bridge: Any,
+    tool_names: list[str],
+    *,
+    on_tool_call: Any | None = None,
+) -> dict[str, Any]:
     """Build sandbox namespace: only explicit tool shims + safe builtins."""
     ns: dict[str, Any] = {
         "__builtins__": {
@@ -78,7 +89,7 @@ def _build_namespace(bridge: Any, tool_names: list[str]) -> dict[str, Any]:
         }
     }
     for name in tool_names:
-        ns[f"tool_{name}"] = _make_tool_shim(name, bridge)
+        ns[f"tool_{name}"] = _make_tool_shim(name, bridge, on_tool_call)
     return ns
 
 
@@ -112,24 +123,37 @@ class PTCExecutor:
         node_outputs: dict[str, object] = {}
         overall_err: Err | None = None
 
-        for node in plan.nodes:
+        for node in topo_sort(plan.nodes):
             if node.kind != "code":
                 continue
 
-            code_plan = parse_contract(CodePlan, node.payload)
-            session, exec_err = await self._run_code_plan(code_plan, ctx, node.id)
-            usage = Usage(
-                tokens_in=usage.tokens_in,
-                tokens_out=usage.tokens_out,
-                tool_calls=usage.tool_calls + session.checkpoint,
-                tool_bytes=usage.tool_bytes,
-                steps=usage.steps + 1,
-                depth=usage.depth,
+            next_usage = add_usage(usage, Usage(steps=1))
+            if breach := check_budget(ctx.budget, next_usage, "ptc.node"):
+                overall_err = breach.as_err()
+                break
+            usage = next_usage
+
+            try:
+                code_plan = parse_contract(CodePlan, node.payload)
+            except Exception as exc:
+                overall_err = Err(
+                    kind=Kind.VALIDATION,
+                    retryable=False,
+                    blame=Blame.USER,
+                    msg=f"invalid code payload for node={node.id}: {exc}",
+                )
+                node_outputs[node.id] = pack_contract(overall_err)
+                break
+
+            _session, tool_usage, exec_err = await self._run_code_plan(
+                code_plan, ctx, node.id, usage
             )
+            usage = add_usage(usage, tool_usage)
 
             if exec_err is not None:
                 overall_err = exec_err
                 node_outputs[node.id] = pack_contract(exec_err)
+                break
             else:
                 ref = NodeRef(
                     node_id=node.id,
@@ -146,12 +170,31 @@ class PTCExecutor:
         )
 
     async def _run_code_plan(
-        self, cp: CodePlan, ctx: ExecCtx, node_id_str: str
-    ) -> tuple[ExecSession, Err | None]:
+        self,
+        cp: CodePlan,
+        ctx: ExecCtx,
+        node_id_str: str,
+        base_usage: Usage,
+    ) -> tuple[ExecSession, Usage, Err | None]:
         """Execute code plan chunks; checkpoint after each. Return (session, err|None)."""
-        session = ExecSession(run_id=ctx.run_id)
+        loaded = await self._load_latest_checkpoint(ctx.run_id, node_id_str)
+        if isinstance(loaded, Err):
+            return ExecSession(run_id=ctx.run_id), Usage(), loaded
+        session = loaded if loaded is not None else ExecSession(run_id=ctx.run_id)
+
+        local_usage = Usage()
+
+        def _on_tool_call(result: object) -> None:
+            nonlocal local_usage
+            bytes_out = len(json.dumps(result, default=str))
+            next_local = add_usage(local_usage, Usage(tool_calls=1, tool_bytes=bytes_out))
+            candidate = add_usage(base_usage, next_local)
+            if breach := check_budget(ctx.budget, candidate, "ptc.tool"):
+                raise RuntimeError(breach.as_err().msg)
+            local_usage = next_local
+
         chunks = _split_chunks(cp.code)
-        ns = _build_namespace(self._bridge, self._tool_names)
+        ns = _build_namespace(self._bridge, self._tool_names, on_tool_call=_on_tool_call)
 
         for i, chunk in enumerate(chunks):
             if i < session.checkpoint:
@@ -159,16 +202,51 @@ class PTCExecutor:
 
             exec_err = await self._exec_chunk(chunk, ns, ctx.run_id, i)
             if exec_err is not None:
-                return session, exec_err
+                return session, local_usage, exec_err
 
             session = ExecSession(
                 run_id=ctx.run_id,
                 container_id=session.container_id,
                 checkpoint=i + 1,
             )
-            await self._checkpoint(session, node_id_str)
+            ckpt_err = await self._checkpoint(session, node_id_str)
+            if ckpt_err is not None:
+                return session, local_usage, ckpt_err
 
-        return session, None
+        return session, local_usage, None
+
+    async def _load_latest_checkpoint(
+        self, run_id: str, node_id_str: str
+    ) -> ExecSession | None | Err:
+        """Load highest checkpoint ExecSession for (run_id,node_id), if present."""
+        from contracts.base import StoredEnvelope
+
+        try:
+            artifacts = await self._artifact_store.list_artifacts(run_id)
+        except Exception as exc:
+            return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))
+        if isinstance(artifacts, Err):
+            return artifacts
+
+        prefix = f"inline:checkpoint:{run_id}:{node_id_str}:"
+        latest: ExecSession | None = None
+        for art in artifacts:
+            blob_uri = art.get("blob_uri")
+            meta_raw = art.get("meta")
+            if not isinstance(blob_uri, str) or not blob_uri.startswith(prefix):
+                continue
+            if not isinstance(meta_raw, dict):
+                continue
+            try:
+                env = parse_contract(StoredEnvelope, meta_raw)
+                if env.schema_id != EXEC_SESSION_ID:
+                    continue
+                session = parse_contract(ExecSession, env.body)
+            except Exception:
+                continue
+            if latest is None or session.checkpoint > latest.checkpoint:
+                latest = session
+        return latest
 
     async def _exec_chunk(
         self, chunk: str, ns: dict[str, Any], run_id: str, chunk_idx: int
@@ -192,6 +270,21 @@ class PTCExecutor:
                 blame=Blame.USER,
                 msg=f"ptc syntax error chunk {chunk_idx}: {exc}",
             )
+        except RuntimeError as exc:
+            msg = str(exc)
+            if msg.startswith("budget."):
+                return Err(
+                    kind=Kind.VALIDATION,
+                    retryable=False,
+                    blame=Blame.USER,
+                    msg=msg,
+                )
+            return Err(
+                kind=Kind.UNKNOWN,
+                retryable=True,
+                blame=Blame.SYS,
+                msg=f"ptc exec error chunk {chunk_idx}: {msg}",
+            )
         except Exception:
             return Err(
                 kind=Kind.UNKNOWN,
@@ -200,11 +293,14 @@ class PTCExecutor:
                 msg=f"ptc exec error chunk {chunk_idx}: {traceback.format_exc(limit=3)}",
             )
 
-    async def _checkpoint(self, session: ExecSession, node_id_str: str) -> None:
-        """Persist checkpoint metadata as artifact; non-fatal on failure."""
+    async def _checkpoint(self, session: ExecSession, node_id_str: str) -> None | Err:
+        """Persist checkpoint metadata as artifact; fail-closed on write fault."""
         try:
             meta = pack_stored(EXEC_SESSION_ID, EXEC_SESSION_V, session)
             blob_uri = f"inline:checkpoint:{session.run_id}:{node_id_str}:{session.checkpoint}"
-            await self._artifact_store.append_artifact(session.run_id, blob_uri, meta)
-        except Exception:
-            pass  # checkpoint persist failures are non-fatal; correctness maintained by re-exec
+            persisted = await self._artifact_store.append_artifact(session.run_id, blob_uri, meta)
+            if isinstance(persisted, Err):
+                return persisted
+        except Exception as exc:
+            return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))
+        return None

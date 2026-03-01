@@ -55,4 +55,4 @@ def build_plan(inp: RunInput) -> PlanIR:
     payload: dict[str, object] = {"user_text": normalized.user_text}
     nid = node_id("model", (), payload)
     node = PlanNode(id=nid, kind="model", deps=(), payload=payload)
-    return PlanIR(run_id="", nodes=(node,))
+    return PlanIR(run_id=inp.run_id, nodes=(node,))

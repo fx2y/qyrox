@@ -154,3 +154,19 @@ async def test_post_runs_db_err_from_runner_fails_closed_500(session_factory):
         resp = await client.post("/runs", json={"user_text": "q"})
 
     assert resp.status_code == 500
+
+
+async def test_post_runs_phase3_status_persist_failure_is_500(session_factory, monkeypatch):
+    """Phase-3 set_run_status fault must fail closed (never 201 partial)."""
+    runner = _FakeDurableRunner([RunOutput(meta=_AGENT_META, answer="ok")])
+    app = _make_app(runner, session_factory)
+
+    async def _fail_set_run_status(self, run_id: str, status: RunStatus):
+        return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg="phase3 persist failed")
+
+    monkeypatch.setattr("api.routes.runs.RunRepo.set_run_status", _fail_set_run_status)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/runs", json={"user_text": "q"})
+
+    assert resp.status_code == 500

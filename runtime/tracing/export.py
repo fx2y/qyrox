@@ -9,11 +9,53 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from contracts.codec import pack_contract
+from contracts.base import StoredEnvelope
+from contracts.codec import pack_contract, parse_contract
 from contracts.errors import Err
+from contracts.execution import Usage
 from runtime.ports.store import ArtifactStore, EventStore, StepStore
 
 _TRACE_DIR = Path(".tmp/traces")
+
+
+def _aggregate_usage(steps: list[dict[str, object]]) -> Usage:
+    used = Usage()
+    for step in steps:
+        output = step.get("output")
+        if not isinstance(output, dict):
+            continue
+        try:
+            env = parse_contract(StoredEnvelope, output)
+        except Exception:
+            continue
+        data = env.body.get("data")
+        if not isinstance(data, dict):
+            continue
+        usage_raw = data.get("usage")
+        if not isinstance(usage_raw, dict):
+            continue
+        try:
+            u = parse_contract(Usage, usage_raw)
+        except Exception:
+            continue
+        used = Usage(
+            tokens_in=used.tokens_in + u.tokens_in,
+            tokens_out=used.tokens_out + u.tokens_out,
+            tool_calls=used.tool_calls + u.tool_calls,
+            tool_bytes=used.tool_bytes + u.tool_bytes,
+            steps=used.steps + u.steps,
+            depth=max(used.depth, u.depth),
+            subcalls=used.subcalls + u.subcalls,
+        )
+    return used
+
+
+def _estimate_usd(used: Usage) -> float:
+    # Simple deterministic estimator until provider-native billing is persisted.
+    token_cost = (used.tokens_in + used.tokens_out) * 0.000001
+    tool_cost = used.tool_calls * 0.0001
+    bytes_cost = used.tool_bytes * 0.00000001
+    return round(token_cost + tool_cost + bytes_cost, 6)
 
 
 async def export_run_trace(
@@ -47,6 +89,8 @@ async def export_run_trace(
 
     event_count = 0
     step_count = 0
+    used = _aggregate_usage(steps)
+    usd = _estimate_usd(used)
     with out_path.open("w", encoding="utf-8") as f:
         for ev in events:
             event_count += 1
@@ -85,8 +129,14 @@ async def export_run_trace(
                         "event_count": event_count,
                         "step_count": step_count,
                         "artifact_count": len(artifacts),
-                        # C2 payload has no provider billing source yet; keep explicit placeholder.
-                        "cost": {"currency": "usd", "estimated": None},
+                        "cost": {
+                            "currency": "usd",
+                            "estimated": usd,
+                            "tokens_in": used.tokens_in,
+                            "tokens_out": used.tokens_out,
+                            "tool_calls": used.tool_calls,
+                            "tool_bytes": used.tool_bytes,
+                        },
                     },
                 }
             )

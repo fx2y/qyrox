@@ -99,13 +99,85 @@ async def test_maybe_frozen_miss_returns_envelope() -> None:
     from runtime.execution.freeze import maybe_frozen
 
     class FakeStore:
-        async def get_freeze(self, *args):
+        async def get_freeze(self, run_id: str, step_idx: int, call_key: str):
             return None  # always miss
 
-    result = await maybe_frozen("frozen", "key-x", FakeStore(), None)
+        async def put_freeze(self, run_id: str, step_idx: int, call_key: str, output: object):
+            return None
+
+    result = await maybe_frozen(
+        "frozen",
+        "key-x",
+        FakeStore(),
+        None,
+        run_id="run-x",
+        step_idx=0,
+    )
     assert isinstance(result, dict)
     assert "err" in result
     assert "answer" in result
+
+
+@pytest.mark.asyncio
+async def test_maybe_frozen_uses_run_id_positionally_correct() -> None:
+    """maybe_frozen passes run_id as arg1 to get_freeze(run_id, step_idx, call_key)."""
+    from runtime.execution.freeze import maybe_frozen
+
+    captured: list[tuple[str, int, str]] = []
+
+    class FakeStore:
+        async def get_freeze(self, run_id: str, step_idx: int, call_key: str):
+            captured.append((run_id, step_idx, call_key))
+            return None
+
+        async def put_freeze(self, run_id: str, step_idx: int, call_key: str, output: object):
+            return None
+
+    _ = await maybe_frozen(
+        "frozen",
+        "ckey",
+        FakeStore(),
+        None,
+        run_id="run-correct",
+        step_idx=7,
+    )
+    assert captured == [("run-correct", 7, "ckey")]
+
+
+@pytest.mark.asyncio
+async def test_maybe_frozen_live_writes_through_on_miss() -> None:
+    """Live miss triggers put_freeze with StoredEnvelope containing 'value'."""
+    from contracts.base import StoredEnvelope
+    from runtime.execution.freeze import maybe_frozen
+
+    puts: list[tuple[str, int, str, object]] = []
+
+    class FakeStore:
+        async def get_freeze(self, run_id: str, step_idx: int, call_key: str):
+            return None
+
+        async def put_freeze(self, run_id: str, step_idx: int, call_key: str, output: object):
+            puts.append((run_id, step_idx, call_key, output))
+            return None
+
+    async def _live():
+        return {"ok": True}
+
+    result = await maybe_frozen(
+        "live",
+        "k-live",
+        FakeStore(),
+        _live,
+        run_id="run-live",
+        step_idx=2,
+    )
+    assert result == {"ok": True}
+    assert len(puts) == 1
+    run_id, step_idx, call_key, output = puts[0]
+    assert (run_id, step_idx, call_key) == ("run-live", 2, "k-live")
+    assert isinstance(output, StoredEnvelope)
+    assert output.schema_id == "freeze.node_result"
+    assert output.body["value"] == {"ok": True}
 
 
 # ─── C4D.1.a: stable topo ordering ───────────────────────────────────────────
@@ -212,8 +284,11 @@ async def test_run_plan_frozen_mode_returns_miss_envelope() -> None:
     from runtime.execution.runner import run_plan
 
     class FakeStore:
-        async def get_freeze(self, *args):
+        async def get_freeze(self, run_id: str, step_idx: int, call_key: str):
             return None  # always miss
+
+        async def put_freeze(self, run_id: str, step_idx: int, call_key: str, output: object):
+            return None
 
     class FakeRunner:
         async def run_node(self, node, inputs, ctx):
@@ -229,6 +304,29 @@ async def test_run_plan_frozen_mode_returns_miss_envelope() -> None:
     # Miss → freeze_miss_envelope shape
     assert isinstance(result, dict)
     assert "err" in result
+
+
+@pytest.mark.asyncio
+async def test_run_plan_append_event_fail_closed() -> None:
+    """append_event failures must abort run_plan (no suppression)."""
+    from runtime.execution.runner import run_plan
+
+    async def fake_append(schema_id: str, schema_v: int, payload: dict) -> None:
+        raise RuntimeError("event sink down")
+
+    nid = node_id("model", (), {"user_text": "boom"})
+    node = PlanNode(id=nid, kind="model", deps=(), payload={"user_text": "boom"})
+    plan = PlanIR(run_id="r-fail", nodes=(node,))
+    ctx = ExecCtx(run_id="r-fail")
+
+    class FakeRunner:
+        async def run_node(self, node, inputs, ctx):
+            from contracts.plan_ir import NodeRef
+
+            return NodeRef(node_id=node.id, schema_id="model", blob_uri="inline:x")
+
+    with pytest.raises(RuntimeError, match="append_event failed"):
+        await run_plan(plan, FakeRunner(), ctx, append_event=fake_append)
 
 
 # ─── C4D.3: replay_run from_node mapping ──────────────────────────────────────

@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from contracts.errors import Err
-from contracts.execution import ExecCtx, ExecResult
+from contracts.errors import Blame, Err, Kind
+from contracts.execution import Budget, ExecCtx, ExecResult
 from contracts.plan_ir import PlanIR, PlanNode, node_id
 
 # ─── Fakes ──────────────────────────────────────────────────────────────────
@@ -29,12 +29,37 @@ class FakeToolBridge:
 class FakeArtifactStore:
     """Captures persisted artifacts (checkpoints)."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, fail: bool = False) -> None:
         self.artifacts: list[tuple[str, str, object]] = []
+        self.fail = fail
 
     async def append_artifact(self, run_id: str, blob_uri: str, meta: object) -> str:
-        self.artifacts.append((run_id, blob_uri, meta))
+        from contracts.base import ContractModel
+        from contracts.codec import pack_contract
+
+        if self.fail:
+            return Err(
+                kind=Kind.DB,
+                retryable=False,
+                blame=Blame.SYS,
+                msg="artifact write failed",
+            )  # type: ignore[return-value]
+        packed = pack_contract(meta) if isinstance(meta, ContractModel) else meta
+        self.artifacts.append((run_id, blob_uri, packed))
         return blob_uri
+
+    async def list_artifacts(self, run_id: str) -> list[dict[str, object]]:
+        return [
+            {"run_id": rid, "blob_uri": uri, "meta": meta}
+            for rid, uri, meta in self.artifacts
+            if rid == run_id
+        ]
+
+    async def get_artifact(self, run_id: str, blob_uri: str) -> object | None:
+        for rid, uri, meta in self.artifacts:
+            if rid == run_id and uri == blob_uri:
+                return meta
+        return None
 
 
 # ─── Helpers ────────────────────────────────────────────────────────────────
@@ -159,6 +184,25 @@ async def test_runtime_error_returns_err() -> None:
 
 
 @pytest.mark.asyncio
+async def test_tool_call_budget_breach_returns_validation_err() -> None:
+    """Budget.tool_calls hard cap is enforced during code execution."""
+    from infra.executor.ptc_runner import PTCExecutor
+
+    bridge = FakeToolBridge()
+    store = FakeArtifactStore()
+    code = "await tool_echo(msg='a')\nawait tool_echo(msg='b')"
+
+    executor = PTCExecutor(bridge=bridge, artifact_store=store, tool_names=["echo"])
+    plan = _make_plan(code, run_id="run-budget")
+    ctx = ExecCtx(run_id="run-budget", budget=Budget(tool_calls=1))
+    result = await executor.execute(plan, ctx)
+
+    assert result.err is not None
+    assert result.err.kind == Kind.VALIDATION
+    assert "budget.tool_calls exceeded" in result.err.msg
+
+
+@pytest.mark.asyncio
 async def test_expiry_simulation_checkpoint_resume() -> None:
     """Simulates partial execution: executor picks up from checkpoint=1 on re-run."""
     from infra.executor.ptc_runner import PTCExecutor, _split_chunks
@@ -171,10 +215,32 @@ async def test_expiry_simulation_checkpoint_resume() -> None:
 
     executor = PTCExecutor(bridge=bridge, artifact_store=store, tool_names=["echo"])
     plan = _make_plan(code)
-    result = await executor.execute(plan, _ctx())
+    result = await executor.execute(plan, _ctx("run-resume"))
 
     assert result.err is None
     assert len(bridge.calls) == 2
+
+    # second run resumes from checkpoint and must not re-call tools
+    result2 = await executor.execute(plan, _ctx("run-resume"))
+    assert result2.err is None
+    assert len(bridge.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_persist_failure_is_fail_closed() -> None:
+    """Checkpoint write faults propagate as ExecResult.err (no silent swallow)."""
+    from infra.executor.ptc_runner import PTCExecutor
+
+    bridge = FakeToolBridge()
+    store = FakeArtifactStore(fail=True)
+    code = "x = 1\n\ny = 2"  # at least 2 chunks -> checkpoint path exercised
+
+    executor = PTCExecutor(bridge=bridge, artifact_store=store, tool_names=[])
+    plan = _make_plan(code)
+    result = await executor.execute(plan, _ctx("run-ckpt-fail"))
+
+    assert result.err is not None
+    assert result.err.kind == Kind.DB
 
 
 @pytest.mark.asyncio

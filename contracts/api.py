@@ -54,6 +54,7 @@ class ReplayRequest(ContractModel):
 
     run_id: str
     from_step_idx: int = 0  # restart from this step index
+    from_node_idx: int | None = None  # optional node-index replay anchor
     mode: ReplayMode = ReplayMode.LIVE
 
 
@@ -62,6 +63,7 @@ class ForkRequest(ContractModel):
 
     source_run_id: str
     from_step_idx: int
+    from_node_idx: int | None = None
     new_run_id: str | None = None
 
 

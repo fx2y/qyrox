@@ -27,6 +27,9 @@ CODE_PLAN_V = 1
 EXEC_SESSION_ID = "exec_session"
 EXEC_SESSION_V = 1
 
+# DBOS workflow preamble before first dispatchable PlanIR node.
+PLAN_NODE_BASE_STEP = 2  # step0=normalize, step1=model_call
+
 
 class Budget(ContractModel):
     """Hard caps enforced at every loop/node/tool boundary. Fail-closed on any breach."""

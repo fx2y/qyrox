@@ -62,3 +62,25 @@ class ArtifactRepo:
             ]
         except Exception as exc:
             return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))
+
+    async def get_artifact(self, run_id: str, blob_uri: str) -> dict[str, object] | None | Err:
+        """Fetch one artifact payload by (run_id, blob_uri)."""
+        try:
+            row = (
+                await self._s.execute(
+                    select(ArtifactRow).where(
+                        ArtifactRow.run_id == run_id,
+                        ArtifactRow.blob_uri == blob_uri,
+                    )
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                return None
+            return {
+                "artifact_id": row.artifact_id,
+                "run_id": row.run_id,
+                "blob_uri": row.blob_uri,
+                "meta": row.meta,
+            }
+        except Exception as exc:
+            return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg=str(exc))

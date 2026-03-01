@@ -42,11 +42,16 @@ python -m runtime.cli fork   --source-run-id <run_id> --from-step 1
 ```sh
 make bootstrap # sync deps + provision DBs + run migrations
 make ci        # fmt + lint + type + test
+make itest-full # integration incl. DBOS kill-harness (respects MODEL_ID/provider env)
 make fmt       # ruff format
 make lint      # ruff check
 make type      # pyright
 make test      # pytest
 ```
+
+`itest-full` model mode:
+- default `INTEGRATION_MODEL_MODE=respect` (keeps your `.env` provider preference, e.g. DeepSeek)
+- optional `INTEGRATION_MODEL_MODE=fast_fail` (forces local `MODEL_ID=test` to avoid external model latency)
 
 ## Architecture
 

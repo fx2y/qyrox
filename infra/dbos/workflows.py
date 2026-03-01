@@ -17,6 +17,7 @@ from contracts.errors import Err
 from contracts.run import RunStatus
 from contracts.step import StepKind  # noqa: F401 - ensure contracts available
 from infra.dbos.steps import (
+    step_code_exec,
     step_model_call,
     step_record_finalize,
     step_record_normalize,
@@ -38,7 +39,8 @@ async def run_workflow(
     Step index allocation (deterministic counter):
       0: normalize
       1: model_call (records tool_call sub-steps inline)
-      2+N: per tool_call (N = len(tool_calls))
+      2: optional code_exec (when model emits code_plan)
+      2+N or 3+N: per tool_call (depends on code_exec presence)
       final: finalize
     """
     step_idx = 0
@@ -57,6 +59,23 @@ async def run_workflow(
     step_idx += 1
 
     model_result: dict = json.loads(model_result_json)
+
+    # step2: optional code execution path (if model emitted a code_plan payload)
+    code_plan = model_result.get("code_plan")
+    if code_plan and not model_result.get("err"):
+        code_result_json = await step_code_exec(
+            run_id,
+            step_idx,
+            json.dumps(code_plan),
+            None,
+            None,
+            freeze_mode,
+        )
+        code_result = json.loads(code_result_json)
+        if code_result.get("err") is not None:
+            model_result["err"] = code_result["err"]
+            model_result["answer"] = None
+        step_idx += 1
 
     # step2*: record individual tool calls
     for tc in model_result.get("tool_calls", []):
@@ -78,7 +97,11 @@ async def run_workflow(
     else:
         from contracts.base import ContractMeta
 
-        result = RunOutput(meta=ContractMeta(id="agent", v=1), answer=model_result["answer"])
+        answer = model_result.get("answer")
+        result = RunOutput(
+            meta=ContractMeta(id="agent", v=1),
+            answer=answer if isinstance(answer, str) else "",
+        )
 
     # stepN: finalize (record)
     from contracts.codec import pack_contract

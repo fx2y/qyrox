@@ -115,6 +115,20 @@ async def test_admin_replay_returns_202(session_factory, seeded_run):
     assert body["status"] == RunStatus.DONE
 
 
+async def test_admin_replay_from_node_maps_to_step(session_factory, seeded_run):
+    runner = _FakeDurableRunner(_OK_OUTPUT)
+    app = _make_app(runner, session_factory)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        resp = await c.post(
+            f"/admin/runs/{seeded_run}/replay",
+            json={"run_id": seeded_run, "from_step_idx": 0, "from_node_idx": 2, "mode": "live"},
+        )
+
+    assert resp.status_code == 202
+    assert runner.replay_calls == [(seeded_run, 4, "live")]  # node2 + preamble(2)
+
+
 async def test_admin_replay_rejects_path_body_run_id_mismatch(session_factory, seeded_run):
     app = _make_app(_FakeDurableRunner(_OK_OUTPUT), session_factory)
     other = str(uuid.uuid4())

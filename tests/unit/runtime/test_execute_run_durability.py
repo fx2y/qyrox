@@ -92,6 +92,12 @@ class _ArtifactStore:
         self.artifacts.append((run_id, blob_uri, meta))
         return f"art-{len(self.artifacts)}"
 
+    async def get_artifact(self, run_id: str, blob_uri: str):
+        for rid, uri, meta in self.artifacts:
+            if rid == run_id and uri == blob_uri:
+                return meta
+        return None
+
     async def list_artifacts(self, run_id: str):
         return []
 

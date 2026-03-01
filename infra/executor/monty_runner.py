@@ -15,6 +15,7 @@ Tradeoffs:
 from __future__ import annotations
 
 import ast
+import json
 import traceback
 from typing import Any
 
@@ -22,6 +23,7 @@ from contracts.codec import pack_contract, parse_contract
 from contracts.errors import Blame, Err, Kind
 from contracts.execution import (
     CODE_PLAN_ID,
+    Budget,
     CodePlan,
     ExecCtx,
     ExecResult,
@@ -29,6 +31,8 @@ from contracts.execution import (
 )
 from contracts.plan_ir import NodeRef, PlanIR
 from infra.executor.host_funcs import HOST_FUNCS, call_host
+from runtime.execution.budget import add_usage, check_budget
+from runtime.execution.plan import topo_sort
 
 # Safe builtins: no open/exec/import/eval/__import__ access
 _SAFE_BUILTINS: dict[str, object] = {
@@ -144,13 +148,31 @@ class MontyExecutor:
         self._artifact_store = artifact_store
         self._run_typecheck = run_typecheck
 
-    def _make_impl(self, run_id: str) -> dict[str, Any]:
+    def _make_impl(
+        self,
+        run_id: str,
+        *,
+        budget_limit: Budget,
+        base_usage: Usage,
+    ) -> tuple[dict[str, Any], Any]:
         """Build host function implementation map for this run."""
         bridge = self._bridge
         store = self._artifact_store
+        local_usage = Usage()
+
+        def _charge(delta: Usage, where: str) -> None:
+            nonlocal local_usage
+            next_local = add_usage(local_usage, delta)
+            candidate = add_usage(base_usage, next_local)
+            if breach := check_budget(budget_limit, candidate, where):
+                raise RuntimeError(breach.as_err().msg)
+            local_usage = next_local
 
         async def tool(name: str, args: dict[str, object]) -> dict[str, object]:
-            return await bridge.call(name, args)
+            result = await bridge.call(name, args)
+            bytes_out = len(json.dumps(result, default=str))
+            _charge(Usage(tool_calls=1, tool_bytes=bytes_out), "monty.tool")
+            return result
 
         async def blob_get(uri: str) -> dict[str, object]:
             try:
@@ -162,10 +184,19 @@ class MontyExecutor:
         async def emit(event: dict[str, object]) -> dict[str, object]:
             return {"emitted": True, "event": event}
 
-        async def budget() -> dict[str, object]:
-            return {"ok": True}
+        async def budget_fn() -> dict[str, object]:
+            candidate = add_usage(base_usage, local_usage)
+            breach = check_budget(budget_limit, candidate, "monty.budget")
+            return {
+                "ok": breach is None,
+                "used": pack_contract(candidate),
+                "limit": pack_contract(budget_limit),
+                "breach": pack_contract(breach) if breach is not None else None,
+            }
 
-        return {"tool": tool, "blob_get": blob_get, "emit": emit, "budget": budget}
+        return {"tool": tool, "blob_get": blob_get, "emit": emit, "budget": budget_fn}, (
+            lambda: local_usage
+        )
 
     async def execute(self, plan: PlanIR, ctx: ExecCtx) -> ExecResult:
         """Execute CODE nodes in topo order with host-func-only sandbox.
@@ -176,26 +207,40 @@ class MontyExecutor:
         node_outputs: dict[str, object] = {}
         overall_err: Err | None = None
 
-        impl = self._make_impl(ctx.run_id)
-
-        for node in plan.nodes:
+        for node in topo_sort(plan.nodes):
             if node.kind != "code":
                 continue
 
-            code_plan = parse_contract(CodePlan, node.payload)
-            exec_err = await self._run_code(code_plan.code, ctx.run_id, node.id, impl)
-            usage = Usage(
-                tokens_in=usage.tokens_in,
-                tokens_out=usage.tokens_out,
-                tool_calls=usage.tool_calls,
-                tool_bytes=usage.tool_bytes,
-                steps=usage.steps + 1,
-                depth=usage.depth,
+            next_usage = add_usage(usage, Usage(steps=1))
+            if breach := check_budget(ctx.budget, next_usage, "monty.node"):
+                overall_err = breach.as_err()
+                break
+            usage = next_usage
+
+            try:
+                code_plan = parse_contract(CodePlan, node.payload)
+            except Exception as exc:
+                overall_err = Err(
+                    kind=Kind.VALIDATION,
+                    retryable=False,
+                    blame=Blame.USER,
+                    msg=f"invalid code payload for node={node.id}: {exc}",
+                )
+                node_outputs[node.id] = pack_contract(overall_err)
+                break
+
+            impl, usage_getter = self._make_impl(
+                ctx.run_id,
+                budget_limit=ctx.budget,
+                base_usage=usage,
             )
+            exec_err = await self._run_code(code_plan.code, ctx.run_id, node.id, impl)
+            usage = add_usage(usage, usage_getter())
 
             if exec_err is not None:
                 overall_err = exec_err
                 node_outputs[node.id] = pack_contract(exec_err)
+                break
             else:
                 ref = NodeRef(
                     node_id=node.id,
@@ -235,6 +280,21 @@ class MontyExecutor:
                 retryable=False,
                 blame=Blame.USER,
                 msg=f"monty syntax error: {exc}",
+            )
+        except RuntimeError as exc:
+            msg = str(exc)
+            if "budget." in msg:
+                return Err(
+                    kind=Kind.VALIDATION,
+                    retryable=False,
+                    blame=Blame.USER,
+                    msg=msg,
+                )
+            return Err(
+                kind=Kind.UNKNOWN,
+                retryable=True,
+                blame=Blame.SYS,
+                msg=f"monty exec error: {msg}",
             )
         except Exception:
             return Err(
