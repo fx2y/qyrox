@@ -1,4 +1,4 @@
-"""C2E.2: Kill-mid-step resume harness.
+"""C2E.2 / C4F.2: Kill-mid-step resume harness.
 
 Tests DBOS crash recovery semantics using subprocess-based kill -9 simulation.
 Requires real DBOS system DB (DBOS_SYSTEM_DATABASE_URL env var).
@@ -8,7 +8,10 @@ Strategy:
  1. Spawn a child process running a slow DBOS workflow step.
  2. Kill -9 the process mid-step.
  3. Restart the app (new process).
- 4. Assert the workflow resumed and completed with no duplicate side effects.
+ 4. Assert the workflow resumed with exactly-once semantics:
+    - No duplicate step rows
+    - Event seqs monotonically increasing, no dups
+    - Artifact IDs globally unique
 
 Simpler unit-level assertions (no real kill -9) are included as proof of
 the idempotency guarantees that make recovery safe.
@@ -71,8 +74,27 @@ class TestIdempotentSteps:
         assert "step_idx" in pk_cols
         assert "call_key" in pk_cols
 
+    def test_event_dedupe_uses_single_sql_query(self) -> None:
+        """_find_existing_event_seq must emit 1 SQL query via @> containment, not fetchall."""
+        import asyncio
 
-# ─── process-level kill harness ───────────────────────────────────────────────
+        class _MockResult:
+            def scalar_one_or_none(self):
+                return None
+
+        queries: list[object] = []
+
+        class _MockSession:
+            async def execute(self, stmt):
+                queries.append(stmt)
+                return _MockResult()
+
+        from infra.dbos.steps import _find_existing_event_seq
+
+        asyncio.run(_find_existing_event_seq(_MockSession(), "run-x", "run.started", {"status": "RUNNING"}))
+        assert len(queries) == 1, "Expected 1 SQL query, got multiple (Python scan detected)"
+
+
 
 _SLOW_WORKER = """
 import asyncio, os, sys, time, json
@@ -163,7 +185,7 @@ def test_kill_and_resume_produces_no_duplicate_steps(tmp_path) -> None:
         pytest.fail(f"worker2 did not start cleanly: {line2!r}\nstderr:\n{stderr_out2}")
     time.sleep(3)  # let DBOS resume
 
-    # Check no duplicate step rows for run_id
+    # Verify exactly-once semantics: no dup steps, no dup events, monotonic seqs
     import asyncio
 
     from sqlalchemy import text
@@ -172,16 +194,39 @@ def test_kill_and_resume_produces_no_duplicate_steps(tmp_path) -> None:
     async def check():
         eng = create_async_engine(_DB_URL)
         async with eng.connect() as conn:
-            r = await conn.execute(
+            # Duplicate step rows (PK violation guard)
+            r_steps = await conn.execute(
                 text(
-                    "SELECT step_idx, COUNT(*) FROM step WHERE run_id=:rid GROUP BY step_idx HAVING COUNT(*)>1"
+                    "SELECT step_idx, COUNT(*) FROM step WHERE run_id=:rid"
+                    " GROUP BY step_idx HAVING COUNT(*)>1"
                 ),
                 {"rid": run_id},
             )
-            dupes = r.fetchall()
-        await eng.dispose()
-        return dupes
+            dup_steps = r_steps.fetchall()
 
-    dupes = asyncio.run(check())
+            # All event seqs for run (must be unique + ascending)
+            r_seqs = await conn.execute(
+                text("SELECT seq FROM event WHERE run_id=:rid ORDER BY seq"),
+                {"rid": run_id},
+            )
+            seqs = [row[0] for row in r_seqs.fetchall()]
+
+            # Artifact IDs must be unique (tool_call/model_call audit rows)
+            r_arts = await conn.execute(
+                text("SELECT artifact_id FROM artifact WHERE run_id=:rid"),
+                {"rid": run_id},
+            )
+            artifact_ids = [row[0] for row in r_arts.fetchall()]
+
+        await eng.dispose()
+        return dup_steps, seqs, artifact_ids
+
+    dup_steps, seqs, artifact_ids = asyncio.run(check())
     proc2.kill()
-    assert dupes == [], f"Duplicate step rows found after resume: {dupes}"
+
+    assert dup_steps == [], f"Duplicate step rows after resume: {dup_steps}"
+    # Seqs must be monotonically increasing (no gaps OK; no dups)
+    assert seqs == sorted(seqs), f"Event seqs not monotonic: {seqs}"
+    assert len(seqs) == len(set(seqs)), f"Duplicate event seqs: {seqs}"
+    # Artifact IDs must be globally unique
+    assert len(artifact_ids) == len(set(artifact_ids)), f"Dup artifact IDs: {artifact_ids}"

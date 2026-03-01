@@ -80,17 +80,22 @@ async def _insert_step_row(
 
 
 async def _find_existing_event_seq(session, run_id: str, ev_type: str, payload: dict) -> int | None:
-    """Return existing seq for semantically identical event (type+payload), else None."""
-    rows = (
-        (await session.execute(select(EventRow.ev).where(EventRow.run_id == run_id)))
-        .scalars()
-        .all()
+    """Return existing seq for semantically identical event (type+payload), else None.
+
+    Uses SQL JSONB containment (@>) to filter by type+payload in one indexed query.
+    Requires GIN index on event(ev) for O(1) hot-path performance.
+    """
+    from sqlalchemy.dialects.postgresql import JSONB as _JSONB
+
+    needle = {"type": ev_type, "payload": payload}
+    result = await session.execute(
+        select(EventRow.seq).where(
+            EventRow.run_id == run_id,
+            EventRow.ev.cast(_JSONB).op("@>")(needle),
+        )
     )
-    for raw in rows:
-        existing = parse_contract(EventEnvelope, raw)
-        if existing.type == ev_type and existing.payload == payload:
-            return existing.seq
-    return None
+    row = result.scalar_one_or_none()
+    return row
 
 
 async def _next_seq(session, run_id: str) -> int:
