@@ -6,12 +6,14 @@ import json
 
 from contracts.agent import RunInput, RunOutput
 from contracts.base import ContractMeta
+from contracts.codec import pack_contract
 from infra.dbos.runtime import InfraDurableRunner
 
 
 class _Handle:
     async def get_result(self) -> str:
-        return json.dumps({"answer": "ok"})
+        out = RunOutput(meta=ContractMeta(id="agent", v=1), answer="ok")
+        return json.dumps(pack_contract(out))
 
 
 async def test_submit_uses_async_start_workflow(monkeypatch) -> None:

@@ -3,6 +3,7 @@
 Entry point: agentkit = "agentkit.cli:app"
 Commands are additive; plugins can extend via sub-app registration.
 """
+
 from __future__ import annotations
 
 import typer
@@ -85,10 +86,14 @@ def dev(
     procs: list[subprocess.Popen[bytes]] = []
     try:
         api_cmd = [
-            sys.executable, "-m", "uvicorn",
+            sys.executable,
+            "-m",
+            "uvicorn",
             "api.main:app",
-            "--host", host,
-            "--port", str(api_port),
+            "--host",
+            host,
+            "--port",
+            str(api_port),
             "--reload",
         ]
         procs.append(subprocess.Popen(api_cmd))
@@ -108,4 +113,3 @@ def dev(
 
 if __name__ == "__main__":
     app()
-

@@ -65,7 +65,7 @@ class StepDetailView(ContractModel):
     started_at: datetime | None = None
     ended_at: datetime | None = None
     duration_ms: int | None = None
-    input: dict[str, object] | None = None   # StoredEnvelope body
+    input: dict[str, object] | None = None  # StoredEnvelope body
     output: dict[str, object] | None = None  # StoredEnvelope body
 
 

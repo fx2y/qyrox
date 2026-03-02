@@ -4,7 +4,8 @@
 def register_workflows() -> None:
     """Import all DBOS workflow modules to trigger @DBOS.workflow/@DBOS.step registration.
 
-    Must be called AFTER DBOS() constructor and BEFORE DBOS.launch().
+    Must be called BEFORE DBOS() constructor and before DBOS.launch().
+    Decorators execute at import-time; constructor/launch consume the registry.
     Safe to call multiple times (module import is idempotent).
     Kill-safe: registry survives destroy(destroy_registry=False) default, so
     re-registration on restart is additive, not conflicting.

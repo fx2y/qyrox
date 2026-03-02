@@ -10,10 +10,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from infra.proofs.code_exec_sql import seed_code_exec_sql_proof
-
 
 async def _main() -> None:
+    from infra.proofs.code_exec_sql import seed_code_exec_sql_proof
+
     run_id, count = await seed_code_exec_sql_proof()
     print(f"{run_id}|{count}")
 

@@ -4,6 +4,7 @@ Keeps core importable without extras installed.
 Usage:
     MontyExecutor = _opt("infra.executor.monty_runner:MontyExecutor")
 """
+
 from __future__ import annotations
 
 

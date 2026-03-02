@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from contracts.api import StepDetailView
 from contracts.base import StoredEnvelope
 from contracts.events import EventEnvelope
 from contracts.step import StepKind
@@ -56,6 +57,10 @@ class _StepStore:
                 "output": {},
             }
         ]
+
+    async def get_step_row(self, run_id: str, step_idx: int) -> StepDetailView | None:
+        _ = (run_id, step_idx)
+        return None
 
 
 class _ArtifactStore:

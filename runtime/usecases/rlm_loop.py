@@ -1,6 +1,6 @@
 """C5A/C5C RLM core loop: retrieve → map → reduce → FinalAnswer.
 
-Terminates ONLY via FinalAnswer (typed) or BudgetExceeded (hard error).
+Terminates via FinalAnswer (typed), BudgetExceeded, or validation Err for empty refs.
 No implicit termination. Provenance enforced via field validators on Note/Synthesis.
 
 Loop discipline (snippet c5s15):
@@ -16,6 +16,7 @@ C5C.5: Optional freeze_store+run_id memoizes subcall outputs for replay.
 from __future__ import annotations
 
 from contracts.chunk import ChunkRef
+from contracts.errors import Blame, Err, Kind
 from contracts.execution import Budget, BudgetExceeded, Usage
 from contracts.rlm import FinalAnswer
 from runtime.ports.rlm import EnvPort, RetrievePort, SubcallPort
@@ -104,13 +105,14 @@ async def rlm_answer(
     retrieve: RetrievePort | None = None,  # C5C.3: optional retrieval seam
     freeze_store: object | None = None,  # C5C.5: optional IoFreezeStore for subcall memoization
     run_id: str = "",
-) -> FinalAnswer | BudgetExceeded:
+) -> FinalAnswer | BudgetExceeded | Err:
     """RLM answer loop: [retrieve →] map → reduce → FinalAnswer.
 
     retrieve: if provided, query retrieval system first to get/trim refs (C5C.3).
     freeze_store+run_id: if provided, subcall outputs are memoized for replay (C5C.5).
 
-    Terminates via FinalAnswer (success) or BudgetExceeded(where='rlm.subcall') (C5C.4).
+    Terminates via FinalAnswer (success), BudgetExceeded(where='rlm.subcall') (C5C.4),
+    or Err(kind=validation) when refs resolve empty.
     load_chunk: async callable (ChunkRef) -> str; injected for testability.
     """
     from contracts.codec import pack_contract
@@ -119,11 +121,19 @@ async def rlm_answer(
 
     # C5C.3: retrieve refs from index if RetrievePort provided
     if retrieve is not None:
-        from contracts.errors import Err
-
         retrieved = await retrieve.retrieve_refs(query)
-        if not isinstance(retrieved, Err) and retrieved:
+        if isinstance(retrieved, Err):
+            return retrieved
+        if retrieved:
             refs = tuple(retrieved)
+
+    if not refs:
+        return Err(
+            kind=Kind.VALIDATION,
+            retryable=False,
+            blame=Blame.USER,
+            msg="refs required: rlm_answer needs at least one ChunkRef",
+        )
 
     if breach := _check_budget(used, budget):
         return breach

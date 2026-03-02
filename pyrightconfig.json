@@ -1,5 +1,10 @@
 {
   "typeCheckingMode": "standard",
   "reportMissingTypeStubs": false,
-  "exclude": ["**/__pycache__", "**/.venv", "alembic", "scripts"]
+  "exclude": ["**/__pycache__", "**/.venv", "alembic", "scripts"],
+  "executionEnvironments": [
+    {
+      "root": "packages/template/template"
+    }
+  ]
 }

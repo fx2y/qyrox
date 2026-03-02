@@ -9,10 +9,10 @@ from __future__ import annotations
 import json
 
 from contracts.agent import RunInput, RunOutput
-from contracts.api import ReplayMode
+from contracts.api import ReplayMode, RunListQuery, RunListView
 from contracts.base import ContractMeta
 from contracts.errors import Blame, Err, Kind
-from contracts.run import RunStatus
+from contracts.run import RunSpec, RunStatus, RunView
 from runtime.execution.freeze import call_key
 from runtime.execution.plan import build_plan
 
@@ -84,6 +84,14 @@ def test_decode_result_err() -> None:
     assert result.msg == "model failed"
 
 
+def test_decode_result_invalid_run_output_shape_returns_db_err() -> None:
+    from infra.dbos.runtime import _decode_result
+
+    result = _decode_result(json.dumps({"answer": "missing-meta"}))
+    assert isinstance(result, Err)
+    assert result.kind == Kind.DB
+
+
 # ─── submit_run usecase ────────────────────────────────────────────────────────
 
 
@@ -108,7 +116,7 @@ class _FakeRunStore:
         self.created: list[str] = []
         self._fail = fail
 
-    async def create_run(self, run_id: str, spec) -> None | Err:
+    async def create_run(self, run_id: str, spec: RunSpec) -> None | Err:
         if self._fail:
             return Err(kind=Kind.DB, retryable=False, blame=Blame.SYS, msg="db fail")
         self.created.append(run_id)
@@ -117,8 +125,12 @@ class _FakeRunStore:
     async def set_run_status(self, run_id: str, status: RunStatus) -> None | Err:
         return None
 
-    async def get_run(self, run_id: str):
+    async def get_run(self, run_id: str) -> RunView | None | Err:
         return None
+
+    async def list_runs(self, query: RunListQuery) -> RunListView | Err:
+        _ = query
+        return RunListView(items=())
 
 
 async def test_submit_run_happy_path() -> None:

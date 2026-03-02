@@ -3,6 +3,7 @@
 Thin facade over infra.executor.monty_runner; implements agentkit.spi.Executor.
 Loaded via entry point: agentkit.executors -> monty
 """
+
 from __future__ import annotations
 
 from typing import Any

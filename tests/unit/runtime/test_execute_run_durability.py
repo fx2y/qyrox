@@ -7,9 +7,10 @@ Run status never set to DONE if any persistence step fails.
 from __future__ import annotations
 
 from contracts.agent import RunInput, RunOutput
+from contracts.api import RunListQuery, RunListView, StepDetailView
 from contracts.base import ContractMeta, StoredEnvelope
 from contracts.errors import Blame, Err, Kind
-from contracts.run import RunStatus
+from contracts.run import RunSpec, RunStatus, RunView
 from contracts.step import StepKind
 from contracts.tool_lookup import LOOKUP_IN_META, LOOKUP_OUT_META
 from runtime.ports.model import ToolCallInfo
@@ -27,15 +28,19 @@ class _RunStore:
     def __init__(self) -> None:
         self.statuses: list[RunStatus] = []
 
-    async def create_run(self, run_id: str, spec: object) -> None | Err:
+    async def create_run(self, run_id: str, spec: RunSpec) -> None | Err:
         return None
 
     async def set_run_status(self, run_id: str, status: RunStatus) -> None | Err:
         self.statuses.append(status)
         return None
 
-    async def get_run(self, run_id: str):
+    async def get_run(self, run_id: str) -> RunView | None | Err:
         return None
+
+    async def list_runs(self, query: RunListQuery) -> RunListView | Err:
+        _ = query
+        return RunListView(items=())
 
 
 class _StepStore:
@@ -64,6 +69,10 @@ class _StepStore:
 
     async def list_step_rows(self, run_id: str):
         return []
+
+    async def get_step_row(self, run_id: str, step_idx: int) -> StepDetailView | None | Err:
+        _ = (run_id, step_idx)
+        return None
 
 
 class _EventStore:

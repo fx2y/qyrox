@@ -43,3 +43,32 @@ class TestDbosPreflightOrder:
         )
         with pytest.raises(DBOSConfigError):
             api_main.create_app()
+
+    def test_create_app_registers_workflows_before_dbos_constructor(self, monkeypatch) -> None:
+        order: list[str] = []
+
+        class _FakeDBOS:
+            def __init__(self, *, config: dict[str, object], fastapi: object) -> None:
+                _ = (config, fastapi)
+                order.append("construct")
+
+        def _register() -> None:
+            order.append("register")
+
+        monkeypatch.setattr(api_main, "load_dotenv", lambda: None)
+        monkeypatch.setattr(api_main, "configure_logging", lambda: None)
+        monkeypatch.setattr(
+            api_main,
+            "get_settings",
+            lambda: Settings(dbos_system_database_url="postgresql://u:p@host/sys"),
+        )
+        monkeypatch.setattr(
+            api_main,
+            "build_dbos_config",
+            lambda _settings: {"system_database_url": "postgresql://u:p@host/sys"},
+        )
+        monkeypatch.setattr("infra.dbos.register_workflows", _register)
+        monkeypatch.setattr("dbos.DBOS", _FakeDBOS)
+
+        api_main.create_app()
+        assert order == ["register", "construct"]

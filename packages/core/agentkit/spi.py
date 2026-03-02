@@ -3,6 +3,7 @@
 Plugin implementors target these; no concrete deps required.
 All protocols are structural (typing.Protocol + runtime_checkable).
 """
+
 from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable

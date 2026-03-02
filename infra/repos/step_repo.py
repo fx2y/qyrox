@@ -105,9 +105,7 @@ class StepRepo:
         try:
             row = (
                 await self._s.execute(
-                    select(StepRow).where(
-                        StepRow.run_id == run_id, StepRow.step_idx == step_idx
-                    )
+                    select(StepRow).where(StepRow.run_id == run_id, StepRow.step_idx == step_idx)
                 )
             ).scalar_one_or_none()
             if row is None:

@@ -1,4 +1,5 @@
 """Smoke test: generated project core paths are importable and functional."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

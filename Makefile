@@ -6,6 +6,9 @@ bootstrap:
 fmt:
 	uv run ruff format .
 
+fmt-check:
+	uv run ruff format --check .
+
 lint:
 	uv run ruff check .
 
@@ -73,9 +76,8 @@ release-check: pkg-build pkg-check template-test
 	uv run python -c "from agentkit.plugins import load; t=load('agentkit.tool_providers'); e=load('agentkit.executors'); assert 'mcp' in t; assert 'monty' in e; assert 'ptc' in e; print(f'Plugins OK: {list(t)+list(e)}')"
 	@echo "Release check: PASS"
 
-ci: fmt lint type test lint-tools ui-gen ui-type ui-test ui-perf pkg-check
+ci: fmt-check lint type test lint-tools ui-gen ui-type ui-test ui-perf pkg-check
 
-.PHONY: bootstrap fmt lint type test itest-full ci lint-tools \
+.PHONY: bootstrap fmt fmt-check lint type test itest-full ci lint-tools \
         ui-dev ui-build ui-gen ui-type ui-test ui-perf ui-e2e \
         pkg-build pkg-check template-test release-check
-

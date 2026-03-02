@@ -197,7 +197,9 @@ def _start_worker(script_path: Path, *, delay_seconds: float) -> subprocess.Pope
     pytest.fail(f"worker did not start cleanly: {line!r}\nstderr:\n{stderr_out}")
 
 
-def _read_run_snapshot(run_id: str) -> tuple[str | None, list[tuple[int, int]], list[int], list[str]]:
+def _read_run_snapshot(
+    run_id: str,
+) -> tuple[str | None, list[tuple[int, int]], list[int], list[str]]:
     import asyncio
 
     from sqlalchemy import text
@@ -212,7 +214,7 @@ def _read_run_snapshot(run_id: str) -> tuple[str | None, list[tuple[int, int]], 
                     {"rid": run_id},
                 )
             ).scalar_one_or_none()
-            dup_steps = (
+            dup_step_rows = (
                 await conn.execute(
                     text(
                         "SELECT step_idx, COUNT(*) FROM step WHERE run_id=:rid "
@@ -221,8 +223,9 @@ def _read_run_snapshot(run_id: str) -> tuple[str | None, list[tuple[int, int]], 
                     {"rid": run_id},
                 )
             ).fetchall()
+            dup_steps = [(int(row[0]), int(row[1])) for row in dup_step_rows]
             seqs = [
-                row[0]
+                int(row[0])
                 for row in (
                     await conn.execute(
                         text("SELECT seq FROM event WHERE run_id=:rid ORDER BY seq"),
@@ -231,7 +234,7 @@ def _read_run_snapshot(run_id: str) -> tuple[str | None, list[tuple[int, int]], 
                 ).fetchall()
             ]
             artifact_ids = [
-                row[0]
+                str(row[0])
                 for row in (
                     await conn.execute(
                         text("SELECT artifact_id FROM artifact WHERE run_id=:rid"),

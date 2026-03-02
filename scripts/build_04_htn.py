@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from itertools import pairwise
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,7 +50,9 @@ def task(
     }
 
 
-def extract_spec_snippets() -> tuple[list[dict[str, str | int]], list[tuple[str, str, str, str, int, int, str]]]:
+def extract_spec_snippets() -> tuple[
+    list[dict[str, str | int]], list[tuple[str, str, str, str, int, int, str]]
+]:
     lines = SPEC.read_text(encoding="utf-8").splitlines()
     heading_re = re.compile(r"^\[(S|P)(\d+)\]\s+(.+)$")
 
@@ -1611,7 +1614,18 @@ def main() -> None:
         add_dep(root, first, "enables", "Epic authorizes execution subtree.")
 
     for seq in [
-        ["c6a_02", "c6a_03", "c6a_04", "c6a_05", "c6a_06", "c6a_07", "c6a_08", "c6a_09", "c6a_10", "c6a_11"],
+        [
+            "c6a_02",
+            "c6a_03",
+            "c6a_04",
+            "c6a_05",
+            "c6a_06",
+            "c6a_07",
+            "c6a_08",
+            "c6a_09",
+            "c6a_10",
+            "c6a_11",
+        ],
         ["c6b_02", "c6b_03", "c6b_04", "c6b_05", "c6b_06", "c6b_07", "c6b_08", "c6b_09"],
         ["c6c_02", "c6c_03", "c6c_04", "c6c_05", "c6c_06", "c6c_07", "c6c_08", "c6c_09"],
         ["c6d_02", "c6d_03", "c6d_04", "c6d_05", "c6d_06", "c6d_07", "c6d_08"],
@@ -1619,7 +1633,7 @@ def main() -> None:
         ["c7b_02", "c7b_03", "c7b_04", "c7b_05", "c7b_06", "c7b_07", "c7b_08"],
         ["c7c_02", "c7c_03", "c7c_04", "c7c_05", "c7c_06", "c7c_07"],
     ]:
-        for before, after in zip(seq, seq[1:]):
+        for before, after in pairwise(seq):
             add_dep(before, after, "blocks", "Ordered implementation sequence.")
 
     for before, after, why in [
@@ -1639,25 +1653,73 @@ def main() -> None:
 
     # Default source grounding per cycle.
     cycle_default_sources: dict[str, list[tuple[str, str]]] = {
-        "c6a": [("sp04_c6_task", "mandate"), ("sp04_hard", "guardrail"), ("learn_all", "guardrail")],
-        "c6b": [("sp04_c6_task", "mandate"), ("sp04_c6_tacit", "guardrail"), ("learn_all", "guardrail")],
-        "c6c": [("sp04_c6_task", "mandate"), ("sp04_c6_tacit", "guardrail"), ("learn_all", "guardrail")],
-        "c6d": [("sp04_c6_verify", "mandate"), ("sp04_c6_task", "guardrail"), ("learn_all", "guardrail")],
-        "c7a": [("sp04_c7_task", "mandate"), ("sp04_hard", "guardrail"), ("learn_all", "guardrail")],
-        "c7b": [("sp04_c7_task", "mandate"), ("sp04_c7_tacit", "guardrail"), ("learn_all", "guardrail")],
-        "c7c": [("sp04_c7_verify", "mandate"), ("sp04_c7_task", "guardrail"), ("learn_all", "guardrail")],
+        "c6a": [
+            ("sp04_c6_task", "mandate"),
+            ("sp04_hard", "guardrail"),
+            ("learn_all", "guardrail"),
+        ],
+        "c6b": [
+            ("sp04_c6_task", "mandate"),
+            ("sp04_c6_tacit", "guardrail"),
+            ("learn_all", "guardrail"),
+        ],
+        "c6c": [
+            ("sp04_c6_task", "mandate"),
+            ("sp04_c6_tacit", "guardrail"),
+            ("learn_all", "guardrail"),
+        ],
+        "c6d": [
+            ("sp04_c6_verify", "mandate"),
+            ("sp04_c6_task", "guardrail"),
+            ("learn_all", "guardrail"),
+        ],
+        "c7a": [
+            ("sp04_c7_task", "mandate"),
+            ("sp04_hard", "guardrail"),
+            ("learn_all", "guardrail"),
+        ],
+        "c7b": [
+            ("sp04_c7_task", "mandate"),
+            ("sp04_c7_tacit", "guardrail"),
+            ("learn_all", "guardrail"),
+        ],
+        "c7c": [
+            ("sp04_c7_verify", "mandate"),
+            ("sp04_c7_task", "guardrail"),
+            ("learn_all", "guardrail"),
+        ],
     }
 
     specific_sources: dict[str, list[tuple[str, str]]] = {
         "c6a_02": [("c_api", "rationale"), ("c_codec", "guardrail"), ("test_codec_gate", "verify")],
-        "c6a_03": [("repo_run", "rationale"), ("db_models", "rationale"), ("sp04_c6_verify", "verify")],
-        "c6a_04": [("repo_step", "rationale"), ("rt_list_steps", "rationale"), ("c_step", "rationale")],
+        "c6a_03": [
+            ("repo_run", "rationale"),
+            ("db_models", "rationale"),
+            ("sp04_c6_verify", "verify"),
+        ],
+        "c6a_04": [
+            ("repo_step", "rationale"),
+            ("rt_list_steps", "rationale"),
+            ("c_step", "rationale"),
+        ],
         "c6a_05": [("ports_store", "guardrail"), ("test_import_layers", "verify")],
         "c6a_06": [("api_runs", "rationale"), ("openapi_paths", "verify")],
         "c6a_07": [("api_steps", "rationale"), ("rt_list_steps", "rationale")],
-        "c6a_08": [("api_runs_admin", "rationale"), ("rt_trace", "rationale"), ("test_admin_api", "verify")],
-        "c6a_09": [("api_events", "rationale"), ("rt_stream", "rationale"), ("test_sse_api", "verify")],
-        "c6a_10": [("openapi_test", "verify"), ("test_runs_api", "verify"), ("test_sse_api", "verify")],
+        "c6a_08": [
+            ("api_runs_admin", "rationale"),
+            ("rt_trace", "rationale"),
+            ("test_admin_api", "verify"),
+        ],
+        "c6a_09": [
+            ("api_events", "rationale"),
+            ("rt_stream", "rationale"),
+            ("test_sse_api", "verify"),
+        ],
+        "c6a_10": [
+            ("openapi_test", "verify"),
+            ("test_runs_api", "verify"),
+            ("test_sse_api", "verify"),
+        ],
         "c6a_11": [
             ("rules_arch", "guardrail"),
             ("rules_contract", "guardrail"),
@@ -1665,12 +1727,28 @@ def main() -> None:
             ("test_import_layers", "verify"),
             ("test_codec_gate", "verify"),
         ],
-        "c6b_02": [("repo_root", "rationale"), ("gitignore_root", "guardrail"), ("sp04_c6_snip", "rationale")],
+        "c6b_02": [
+            ("repo_root", "rationale"),
+            ("gitignore_root", "guardrail"),
+            ("sp04_c6_snip", "rationale"),
+        ],
         "c6b_05": [("openapi_test", "guardrail"), ("openapi_paths", "rationale")],
-        "c6b_08": [("mk_ci", "rationale"), ("gitignore_root", "rationale"), ("repo_root", "rationale")],
+        "c6b_08": [
+            ("mk_ci", "rationale"),
+            ("gitignore_root", "rationale"),
+            ("repo_root", "rationale"),
+        ],
         "c6b_09": [("sp04_c6_verify", "verify"), ("openapi_test", "verify")],
-        "c6c_04": [("c_events", "rationale"), ("dbos_steps_core", "rationale"), ("dbos_steps_model", "rationale")],
-        "c6c_07": [("api_runs_admin", "rationale"), ("test_admin_api", "verify"), ("runtime_cli", "rationale")],
+        "c6c_04": [
+            ("c_events", "rationale"),
+            ("dbos_steps_core", "rationale"),
+            ("dbos_steps_model", "rationale"),
+        ],
+        "c6c_07": [
+            ("api_runs_admin", "rationale"),
+            ("test_admin_api", "verify"),
+            ("runtime_cli", "rationale"),
+        ],
         "c6c_08": [
             ("repo_artifact", "rationale"),
             ("c_model_call", "rationale"),
@@ -1678,7 +1756,11 @@ def main() -> None:
             ("c_mcp_call", "rationale"),
         ],
         "c6c_09": [("sp04_c6_verify", "verify")],
-        "c6d_02": [("api_events", "rationale"), ("rt_stream", "rationale"), ("test_sse_api", "verify")],
+        "c6d_02": [
+            ("api_events", "rationale"),
+            ("rt_stream", "rationale"),
+            ("test_sse_api", "verify"),
+        ],
         "c6d_07": [("mk_ci", "rationale"), ("repo_root", "rationale")],
         "c6d_08": [
             ("sp04_c6_verify", "verify"),
@@ -1690,7 +1772,11 @@ def main() -> None:
         "c7a_03": [("pyproj_core", "rationale"), ("sp04_c7_snip", "rationale")],
         "c7a_04": [("pyproj_core", "rationale"), ("sp04_c7_snip", "rationale")],
         "c7a_05": [("sp04_c7_tacit", "rationale"), ("readme_arch", "rationale")],
-        "c7a_06": [("test_import_layers", "verify"), ("test_smoke_imports", "verify"), ("rules_arch", "guardrail")],
+        "c7a_06": [
+            ("test_import_layers", "verify"),
+            ("test_smoke_imports", "verify"),
+            ("rules_arch", "guardrail"),
+        ],
         "c7a_07": [("sp04_c7_verify", "verify"), ("mk_ci", "rationale")],
         "c7a_08": [("sp04_c7_verify", "verify"), ("test_smoke_imports", "verify")],
         "c7b_02": [
@@ -1712,7 +1798,11 @@ def main() -> None:
         "c7b_07": [("sp04_c7_tacit", "guardrail"), ("pyproj_core", "rationale")],
         "c7b_08": [("sp04_c7_verify", "verify")],
         "c7c_02": [("sp04_c7_snip", "rationale"), ("repo_root", "rationale")],
-        "c7c_03": [("bootstrap_doc", "rationale"), ("mk_ci", "rationale"), ("script_integration", "rationale")],
+        "c7c_03": [
+            ("bootstrap_doc", "rationale"),
+            ("mk_ci", "rationale"),
+            ("script_integration", "rationale"),
+        ],
         "c7c_04": [("sp04_c7_snip", "rationale"), ("mk_ci", "rationale")],
         "c7c_05": [("sp04_c7_tacit", "guardrail"), ("readme_arch", "rationale")],
         "c7c_06": [("sp04_c7_verify", "verify"), ("pyproj_core", "rationale")],
@@ -1724,9 +1814,7 @@ def main() -> None:
         ],
     }
 
-    source_ids = {
-        r["id"] for r in db.execute("SELECT id FROM source_span").fetchall()
-    }
+    source_ids = {r["id"] for r in db.execute("SELECT id FROM source_span").fetchall()}
     task_sources: set[tuple[str, str, str]] = set()
     task_ids = [t["id"] for t in tasks]
     for tid in task_ids:
@@ -1795,24 +1883,90 @@ def main() -> None:
     )
 
     cycle_gates = [
-        ("g_c6a_01", "c6a", 1, "OpenAPI delta intentional", "Snapshot diff contains only list/detail/trace-content + SSE alias additions."),
-        ("g_c6a_02", "c6a", 2, "Kernel regression pass", "import-layer + codec seam + phase3 fail-closed tests remain green."),
-        ("g_c6b_01", "c6b", 1, "UI scaffold deterministic", "pnpm dev boots /runs shell; pnpm gen:api rerun yields no diff."),
-        ("g_c6c_01", "c6c", 1, "Deep-link correctness", "tab+step+inspector mode restore from URL alone."),
-        ("g_c6c_02", "c6c", 2, "State coverage", "empty/1/10k list+detail views are usable with virtualization."),
+        (
+            "g_c6a_01",
+            "c6a",
+            1,
+            "OpenAPI delta intentional",
+            "Snapshot diff contains only list/detail/trace-content + SSE alias additions.",
+        ),
+        (
+            "g_c6a_02",
+            "c6a",
+            2,
+            "Kernel regression pass",
+            "import-layer + codec seam + phase3 fail-closed tests remain green.",
+        ),
+        (
+            "g_c6b_01",
+            "c6b",
+            1,
+            "UI scaffold deterministic",
+            "pnpm dev boots /runs shell; pnpm gen:api rerun yields no diff.",
+        ),
+        (
+            "g_c6c_01",
+            "c6c",
+            1,
+            "Deep-link correctness",
+            "tab+step+inspector mode restore from URL alone.",
+        ),
+        (
+            "g_c6c_02",
+            "c6c",
+            2,
+            "State coverage",
+            "empty/1/10k list+detail views are usable with virtualization.",
+        ),
         ("g_c6d_01", "c6d", 1, "C6 verify: boot", "pnpm dev loads /runs <2s with clean console."),
         ("g_c6d_02", "c6d", 2, "C6 verify: codegen", "pnpm gen:api deterministic."),
         ("g_c6d_03", "c6d", 3, "C6 verify: states", "empty/1/10k scenarios pass."),
-        ("g_c6d_04", "c6d", 4, "C6 verify: SSE resume", "mid-stream reconnect continues without dup events."),
+        (
+            "g_c6d_04",
+            "c6d",
+            4,
+            "C6 verify: SSE resume",
+            "mid-stream reconnect continues without dup events.",
+        ),
         ("g_c6d_05", "c6d", 5, "C6 verify: diff", "same run diff empty; changed keys highlighted."),
         ("g_c6d_06", "c6d", 6, "C6 verify: MSW", "MSW renders /runs without backend."),
         ("g_c6d_07", "c6d", 7, "C6 verify: lighthouse", "No egregious layout shift."),
-        ("g_c7a_01", "c7a", 1, "C7 verify: frozen sync", "uv sync --frozen works from clean checkout."),
-        ("g_c7a_02", "c7a", 2, "C7 verify: build/install", "python -m build + install core and extras succeeds."),
-        ("g_c7b_01", "c7b", 1, "C7 verify: plugins", "entry-point list works; duplicates hard-error; missing provider actionable."),
+        (
+            "g_c7a_01",
+            "c7a",
+            1,
+            "C7 verify: frozen sync",
+            "uv sync --frozen works from clean checkout.",
+        ),
+        (
+            "g_c7a_02",
+            "c7a",
+            2,
+            "C7 verify: build/install",
+            "python -m build + install core and extras succeeds.",
+        ),
+        (
+            "g_c7b_01",
+            "c7b",
+            1,
+            "C7 verify: plugins",
+            "entry-point list works; duplicates hard-error; missing provider actionable.",
+        ),
         ("g_c7c_01", "c7c", 1, "C7 verify: copier copy", "copier copy outputs runnable project."),
-        ("g_c7c_02", "c7c", 2, "C7 verify: copier update", "copier update applies template drift safely."),
-        ("g_c7c_03", "c7c", 3, "C7 verify: UI mock boot", "template UI runs with MSW mock backend."),
+        (
+            "g_c7c_02",
+            "c7c",
+            2,
+            "C7 verify: copier update",
+            "copier update applies template drift safely.",
+        ),
+        (
+            "g_c7c_03",
+            "c7c",
+            3,
+            "C7 verify: UI mock boot",
+            "template UI runs with MSW mock backend.",
+        ),
     ]
     db.executemany(
         "INSERT INTO cycle_gate(id,cycle_id,ord,title,check_text) VALUES (?,?,?,?,?)",
@@ -1827,9 +1981,18 @@ def main() -> None:
         ("prime_path", str(PRIME.relative_to(ROOT))),
         ("learn_path", "spec-0/00-learnings.sqlite"),
         ("prime_generated_at", prime_meta.get("generated_at", "unknown")),
-        ("query_outline", "SELECT printf('%s%s', substr('                    ',1,depth*2), wbs||' '||title) FROM task_outline;"),
-        ("query_build_queue", "SELECT id,wbs,title,target_path FROM task WHERE phase='build' ORDER BY cycle_id, parent_id, ord;"),
-        ("query_blockers", "SELECT d.before_task_id,d.after_task_id,d.kind,d.why FROM task_dep d WHERE d.kind='blocks' ORDER BY d.id;"),
+        (
+            "query_outline",
+            "SELECT printf('%s%s', substr('                    ',1,depth*2), wbs||' '||title) FROM task_outline;",
+        ),
+        (
+            "query_build_queue",
+            "SELECT id,wbs,title,target_path FROM task WHERE phase='build' ORDER BY cycle_id, parent_id, ord;",
+        ),
+        (
+            "query_blockers",
+            "SELECT d.before_task_id,d.after_task_id,d.kind,d.why FROM task_dep d WHERE d.kind='blocks' ORDER BY d.id;",
+        ),
     ]
     db.executemany("INSERT INTO meta(key,value) VALUES (?,?)", meta_rows)
 

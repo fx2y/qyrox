@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contracts.api import RunListQuery, RunListView
 from contracts.events import EventEnvelope
 from contracts.run import RunSpec, RunStatus, RunView
 from runtime.usecases.stream_events import gen_events
@@ -16,6 +17,10 @@ class _RunStore:
 
     async def get_run(self, run_id: str) -> RunView:
         return RunView(run_id=run_id, status=RunStatus.RUNNING)
+
+    async def list_runs(self, query: RunListQuery) -> RunListView:
+        _ = query
+        return RunListView(items=())
 
 
 class _EventStore:

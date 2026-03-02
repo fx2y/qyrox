@@ -3,15 +3,17 @@
 Covers c7b_06 (seam tests) and c7b_07 (optional import guard).
 Tests are deterministic and do NOT require a running server.
 """
+
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
 from agentkit.plugins import load
 
 # ─── discovery ────────────────────────────────────────────────────────────────
+
 
 def test_tool_providers_discovered() -> None:
     """agentkit.tool_providers group lists mcp plugin after install."""
@@ -37,32 +39,39 @@ def test_providers_satisfy_spi_protocol() -> None:
     from agentkit.spi import Executor, ToolProvider
 
     tool_providers = load("agentkit.tool_providers")
-    for name, cls in tool_providers.items():
+    for name, symbol in tool_providers.items():
+        cls = cast(type[ToolProvider], symbol)
         instance = cls()
         assert isinstance(instance, ToolProvider), f"{name} does not satisfy ToolProvider"
 
     executors = load("agentkit.executors")
-    for name, cls in executors.items():
+    for name, symbol in executors.items():
+        cls = cast(type[Executor], symbol)
         instance = cls()
         assert isinstance(instance, Executor), f"{name} does not satisfy Executor"
 
 
 # ─── duplicate-id crash ───────────────────────────────────────────────────────
 
+
 def test_duplicate_plugin_id_crashes() -> None:
     """load() must raise RuntimeError on duplicate plugin id (fail-fast)."""
     from importlib.metadata import EntryPoint
 
-    fake_ep1 = EntryPoint(name="dup", group="agentkit.test_dups", value="agentkit_mcp:MCPToolProvider")
+    fake_ep1 = EntryPoint(
+        name="dup", group="agentkit.test_dups", value="agentkit_mcp:MCPToolProvider"
+    )
     fake_ep2 = EntryPoint(name="dup", group="agentkit.test_dups", value="agentkit_ptc:PTCExecutor")
 
     class _FakeEps:
         def select(self, group: str) -> list[Any]:
             return [fake_ep1, fake_ep2]
 
-    with patch("agentkit.plugins.entry_points", return_value=_FakeEps()):
-        with pytest.raises(RuntimeError, match="Duplicate plugin id 'dup'"):
-            load("agentkit.test_dups")
+    with (
+        patch("agentkit.plugins.entry_points", return_value=_FakeEps()),
+        pytest.raises(RuntimeError, match="Duplicate plugin id 'dup'"),
+    ):
+        load("agentkit.test_dups")
 
 
 def test_duplicate_error_message_is_actionable() -> None:
@@ -85,12 +94,14 @@ def test_duplicate_error_message_is_actionable() -> None:
 
 # ─── optional import guard (_opt) ─────────────────────────────────────────────
 
+
 def test_opt_resolves_known_symbol() -> None:
     """_opt must return the actual symbol when the module is available."""
     from agentkit._opt import _opt
 
     obj = _opt("agentkit.spi:ToolProvider")
     from agentkit.spi import ToolProvider
+
     assert obj is ToolProvider
 
 
@@ -98,7 +109,9 @@ def test_opt_raises_actionable_error_on_missing() -> None:
     """_opt must raise RuntimeError with helpful message on missing module."""
     from agentkit._opt import _opt
 
-    with pytest.raises(RuntimeError, match="Missing optional dependency.*agentkit_nonexistent:Foo"):
+    with pytest.raises(
+        RuntimeError, match=r"Missing optional dependency.*agentkit_nonexistent:Foo"
+    ):
         _opt("agentkit_nonexistent:Foo")
 
 
@@ -113,12 +126,14 @@ def test_opt_error_names_import_path() -> None:
 
 # ─── extras isolation ─────────────────────────────────────────────────────────
 
+
 def test_agentkit_core_importable_without_optional_deps() -> None:
     """Core import must not pull in mcp/dbos/monty/ptc at module level."""
     # Verify that importing agentkit itself doesn't require optional packages
     import agentkit
     import agentkit.plugins
     import agentkit.spi
+
     assert agentkit.__version__ == "0.1.0"
 
 

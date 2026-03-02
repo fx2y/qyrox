@@ -18,8 +18,8 @@ from sqlalchemy import select
 
 from contracts.agent import RunOutput
 from contracts.api import ReplayMode
-from contracts.base import ContractMeta, StoredEnvelope
-from contracts.codec import parse_contract
+from contracts.base import StoredEnvelope
+from contracts.codec import parse_contract, safe_parse_contract
 from contracts.errors import Blame, Err, Kind
 from contracts.run import RunSpec
 from contracts.step import StepKind
@@ -124,11 +124,42 @@ class InfraDurableRunner:
 
 
 def _decode_result(result_json: str) -> RunOutput | Err:
-    """Deserialize workflow return value (JSON-serialized RunOutput|Err) to typed contract."""
-    d: dict = json.loads(result_json)
-    if "kind" in d and "msg" in d:
-        return parse_contract(Err, d)
-    return RunOutput(meta=ContractMeta(id="agent", v=1), answer=d.get("answer", ""))
+    """Deserialize workflow return payload to typed RunOutput|Err using codec seam only."""
+    try:
+        raw = json.loads(result_json)
+    except json.JSONDecodeError as exc:
+        return Err(
+            kind=Kind.DB,
+            retryable=True,
+            blame=Blame.SYS,
+            msg=f"invalid DBOS workflow JSON: {exc}",
+        )
+    if not isinstance(raw, dict):
+        return Err(
+            kind=Kind.DB,
+            retryable=True,
+            blame=Blame.SYS,
+            msg="invalid DBOS workflow result: expected object payload",
+        )
+
+    out, out_exc = safe_parse_contract(RunOutput, raw)
+    if out is not None:
+        return out
+
+    err, err_exc = safe_parse_contract(Err, raw)
+    if err is not None:
+        return err
+
+    return Err(
+        kind=Kind.DB,
+        retryable=True,
+        blame=Blame.SYS,
+        msg="invalid DBOS workflow result contract",
+        data={
+            "run_output_error": str(out_exc),
+            "err_error": str(err_exc),
+        },
+    )
 
 
 async def _ensure_freeze_cache(run_id: str, from_step: int, model_id: str) -> None | Err:

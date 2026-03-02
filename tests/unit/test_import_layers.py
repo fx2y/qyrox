@@ -69,8 +69,7 @@ def test_contracts_imports_nobody() -> None:
 def test_runtime_imports_only_contracts() -> None:
     allowed = _LAYERS["runtime"]
     violations = [
-        (f, m) for f, m in _collect_imports("runtime", "runtime")
-        if m.split(".")[0] not in allowed
+        (f, m) for f, m in _collect_imports("runtime", "runtime") if m.split(".")[0] not in allowed
     ]
     assert violations == [], f"runtime forbidden imports: {violations}"
 
@@ -78,8 +77,7 @@ def test_runtime_imports_only_contracts() -> None:
 def test_infra_imports_only_allowed() -> None:
     allowed = _LAYERS["infra"]
     violations = [
-        (f, m) for f, m in _collect_imports("infra", "infra")
-        if m.split(".")[0] not in allowed
+        (f, m) for f, m in _collect_imports("infra", "infra") if m.split(".")[0] not in allowed
     ]
     assert violations == [], f"infra forbidden imports: {violations}"
 
@@ -87,8 +85,7 @@ def test_infra_imports_only_allowed() -> None:
 def test_api_imports_only_allowed() -> None:
     allowed = _LAYERS["api"]
     violations = [
-        (f, m) for f, m in _collect_imports("api", "api")
-        if m.split(".")[0] not in allowed
+        (f, m) for f, m in _collect_imports("api", "api") if m.split(".")[0] not in allowed
     ]
     assert violations == [], f"api forbidden imports: {violations}"
 
@@ -97,8 +94,8 @@ def test_agentkit_imports_only_contracts_and_runtime() -> None:
     """agentkit (packages/core) must not import infra or api — it's a thin wrapper."""
     allowed = _LAYERS["packages"]
     violations = [
-        (f, m) for f, m in _collect_imports("packages", "agentkit")
+        (f, m)
+        for f, m in _collect_imports("packages", "agentkit")
         if m.split(".")[0] not in allowed
     ]
     assert violations == [], f"agentkit wrapper forbidden imports: {violations}"
-

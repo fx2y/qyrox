@@ -3,6 +3,7 @@
 Thin facade over infra.mcp adapter; implements agentkit.spi.ToolProvider.
 Loaded via entry point: agentkit.tool_providers -> mcp
 """
+
 from __future__ import annotations
 
 from typing import Any

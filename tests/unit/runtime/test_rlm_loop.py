@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from contracts.chunk import ChunkRef
+from contracts.errors import Err, Kind
 from contracts.execution import Budget
 from contracts.rlm import FinalAnswer
 from infra.rlm.env import EnvImpl, root_prompt
@@ -104,6 +105,18 @@ class TestRlmAnswer:
         result = await rlm_answer("q", refs, env=object(), sc=sc, load_chunk=load, budget=budget2)  # type: ignore[arg-type]
         assert isinstance(result, BudgetExceeded)
         assert result.kind == "subcalls"
+
+    @pytest.mark.asyncio
+    async def test_empty_refs_fail_fast_without_subcalls(self) -> None:
+        sc = AsyncMock()
+
+        async def load(_r: ChunkRef) -> str:
+            return "unused"
+
+        result = await rlm_answer("q", (), env=object(), sc=sc, load_chunk=load)  # type: ignore[arg-type]
+        assert isinstance(result, Err)
+        assert result.kind == Kind.VALIDATION
+        sc.llm_query.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_ref_always_in_note(self) -> None:
