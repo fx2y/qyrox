@@ -1,5 +1,6 @@
 _min_copier_version: "9"
 _subdirectory: "template"
+_answers_file: .copier-answers.yml
 
 project_name:
   type: str

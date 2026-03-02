@@ -18,9 +18,7 @@ make dev   # starts API on :8000
 
 ## Extension
 
-Add a plugin:
+Add custom runtime behavior by editing `runtime/agent.py`:
 ```sh
-uv add my-plugin-package
+uv run pytest
 ```
-
-Plugin must register via entry points in `agentkit.tool_providers` or `agentkit.executors`.

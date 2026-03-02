@@ -13,12 +13,15 @@ NOTE: pydantic-ai 1.x API:
 
 from __future__ import annotations
 
+import re
+import traceback
 from contextvars import ContextVar
 from dataclasses import dataclass
 
 from pydantic import BaseModel
 from pydantic_ai import Agent, ModelRetry
-from pydantic_ai.exceptions import UnexpectedModelBehavior
+from pydantic_ai.exceptions import UnexpectedModelBehavior, UsageLimitExceeded
+from pydantic_ai.usage import UsageLimits
 
 from contracts.agent import RunInput, RunOutput
 from contracts.base import ContractMeta
@@ -31,6 +34,8 @@ from runtime.usecases.tool_plane import invoke_tool, select_tools
 
 _OUTPUT_META = ContractMeta(id="agent", v=1)
 _MAX_RETRIES = 0  # C2C: only DBOS step retry layer remains; provider retries are off
+_MAX_MODEL_REQUESTS = 8  # prevent endless model/tool recursion loops
+_MAX_TOOL_CALLS = 4  # guard live tool plane from unbounded model-directed loops
 _TOOL_CALLS: ContextVar[list[ToolCallInfo] | None] = ContextVar("_TOOL_CALLS", default=None)
 _RUN_ID: ContextVar[str | None] = ContextVar("_RUN_ID", default=None)
 
@@ -76,6 +81,15 @@ def _capture_tool_call(info: ToolCallInfo) -> None:
         tool_calls.append(info)
 
 
+def _run_id_resolver() -> str | None:
+    return _RUN_ID.get()
+
+
+def _durable_agent_name(model_id: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9]+", "_", model_id).strip("_").lower()
+    return f"qyrox_main_agent__{slug or 'default'}"
+
+
 def _tool_payload(contract: Query | LookupResult) -> dict[str, object]:
     payload = pack_contract(contract)
     payload.pop("meta", None)
@@ -95,12 +109,29 @@ async def _run_agent(agent, inp: RunInput) -> _TrackedAgentRun:
     token = _TOOL_CALLS.set([])
     run_id_token = _RUN_ID.set(inp.run_id)
     try:
-        result = await agent.run(inp.user_text)
+        limits = UsageLimits(
+            request_limit=_MAX_MODEL_REQUESTS,
+            tool_calls_limit=_MAX_TOOL_CALLS,
+        )
+        result = await agent.run(inp.user_text, usage_limits=limits)
         tool_calls = tuple(_TOOL_CALLS.get() or [])
         return _TrackedAgentRun(
             result=RunOutput(meta=_OUTPUT_META, answer=result.output.answer),  # type: ignore[union-attr]
             raw_json=result.all_messages_json().decode(),
             tool_calls=tool_calls,
+        )
+    except UsageLimitExceeded as exc:
+        return _TrackedAgentRun(
+            result=Err(
+                kind=Kind.MODEL,
+                retryable=False,
+                blame=Blame.MODEL,
+                msg=f"usage limits exceeded: {exc}",
+                data={
+                    "request_limit": _MAX_MODEL_REQUESTS,
+                    "tool_calls_limit": _MAX_TOOL_CALLS,
+                },
+            )
         )
     except UnexpectedModelBehavior as exc:
         return _TrackedAgentRun(
@@ -112,8 +143,16 @@ async def _run_agent(agent, inp: RunInput) -> _TrackedAgentRun:
             )
         )
     except Exception as exc:
+        msg = str(exc) or repr(exc) or exc.__class__.__name__
+        tb = traceback.format_exc(limit=8)
         return _TrackedAgentRun(
-            result=Err(kind=Kind.MODEL, retryable=True, blame=Blame.SYS, msg=str(exc))
+            result=Err(
+                kind=Kind.MODEL,
+                retryable=True,
+                blame=Blame.SYS,
+                msg=msg,
+                data={"exc_type": exc.__class__.__name__, "traceback": tb},
+            )
         )
     finally:
         _RUN_ID.reset(run_id_token)
@@ -233,6 +272,34 @@ def build_agent(
     return agent
 
 
+def _build_durable_runtime_agent(model_id: str, retries: int):
+    from infra.dbos.agents import build_durable_agent
+
+    base_agent: Agent[None, _AgentOutput] = build_agent(model_id, retries)
+    return build_durable_agent(
+        base_agent,
+        name=_durable_agent_name(model_id),
+        run_id_resolver=_run_id_resolver,
+    )
+
+
+def _can_use_dbos_agent() -> bool:
+    """DBOSAgent.run() requires workflow context and is invalid inside a DBOS step."""
+    try:
+        from dbos._context import get_local_dbos_context
+    except Exception:
+        return False
+    ctx = get_local_dbos_context()
+    if ctx is None:
+        return False
+    return bool(ctx.is_workflow() and not ctx.is_step())
+
+
+def prewarm_durable_agent(model_id: str, retries: int = _MAX_RETRIES) -> None:
+    """Register the durable DBOS agent before DBOS.launch()."""
+    _build_durable_runtime_agent(model_id, retries)
+
+
 class PydanticAIModelGateway:
     """ModelGateway adapter: runtime calls run()/run_tracked(); all pydantic-ai types stay in infra."""
 
@@ -244,13 +311,10 @@ class PydanticAIModelGateway:
         run_id: str | None = None,
     ) -> None:
         self._model_id = model_id
-        base_agent: Agent[None, _AgentOutput] = build_agent(model_id, retries)
-        if run_id is None:
-            self._agent = base_agent
+        if run_id is not None and _can_use_dbos_agent():
+            self._agent = _build_durable_runtime_agent(model_id, retries)  # type: ignore[assignment]
         else:
-            from infra.dbos.agents import build_durable_agent
-
-            self._agent = build_durable_agent(base_agent, run_id)  # type: ignore[assignment]
+            self._agent = build_agent(model_id, retries)
 
     async def run(self, inp: RunInput) -> RunOutput | Err:
         """Execute typed model call. Returns RunOutput or durable Err; never raises."""

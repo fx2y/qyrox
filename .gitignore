@@ -2,8 +2,21 @@ __pycache__/
 .venv/
 .env
 *.pyc
+*.pyo
+*.pyd
+*.swp
+*.swo
+*.DS_Store
 
 .tmp/
+.cache/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.pyright/
+htmlcov/
+.coverage
+.coverage.*
 
 # Spec filtering (intentional project structure)
 spec-*/
@@ -12,3 +25,15 @@ spec-0/*
 !spec-0/04*
 # spec-0/*.md
 !spec-0/00-learnings.sqlite
+
+# Frontend / JS
+ui/node_modules/
+ui/.next/
+ui/test-results/
+ui/playwright-report/
+ui/.turbo/
+ui/coverage/
+
+# Build and runtime outputs
+dist/evidence/
+/tmp/

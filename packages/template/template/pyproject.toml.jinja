@@ -8,7 +8,6 @@ version = "0.1.0"
 description = "Agent project powered by agentkit"
 requires-python = ">=3.12"
 dependencies = [
-    "agentkit-core",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.34",
     "pydantic>=2.10",
@@ -42,3 +41,6 @@ asyncio_mode = "auto"
 typeCheckingMode = "standard"
 reportMissingTypeStubs = false
 pythonVersion = "3.12"
+
+[tool.hatch.build.targets.wheel]
+packages = ["api", "contracts", "runtime"]

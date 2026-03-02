@@ -1,5 +1,5 @@
 bootstrap:
-	uv sync --frozen
+	uv sync
 
 fmt:
 	uv run ruff format .
@@ -14,6 +14,6 @@ test:
 	uv run pytest
 
 dev:
-	uv run agentkit dev
+	uv run uvicorn api.main:app --reload
 
 .PHONY: bootstrap fmt lint type test dev

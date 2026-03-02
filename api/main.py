@@ -39,6 +39,10 @@ async def lifespan(app: FastAPI):
     dbos_ctx.init(session_factory)
 
     if getattr(app.state, "dbos_enabled", False):
+        # Pre-register durable agent wrappers before DBOS launch to avoid late registration warnings.
+        from infra.model.pydantic_ai_gateway import prewarm_durable_agent
+
+        prewarm_durable_agent(settings.model_id)
         from dbos import DBOS
 
         DBOS.launch()

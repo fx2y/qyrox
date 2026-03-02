@@ -5,8 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 export PYTHONPATH="${PYTHONPATH:-$ROOT_DIR}"
-export DATABASE_URL="${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@localhost:5432/agent}"
-export DBOS_SYSTEM_DATABASE_URL="${DBOS_SYSTEM_DATABASE_URL:-postgresql://postgres:postgres@localhost:5432/dbos_sys}"
+source "$ROOT_DIR/scripts/env.local.sh"
 
 # Kill-harness should run in this profile.
 export RUN_DBOS_KILL_HARNESS=1

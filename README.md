@@ -9,6 +9,8 @@ make bootstrap                 # uv sync + schema migrations
 uv run uvicorn api.main:app --reload --port 8000
 ```
 
+If `5432` is already taken locally, `scripts/env.local.sh` auto-selects a safe fallback host port unless `QYROX_AUTO_POSTGRES_PORT=0`.
+
 `.env` required vars:
 - `DATABASE_URL` – asyncpg URL for app pool (e.g. `postgresql+asyncpg://postgres:postgres@localhost/agent`)
 - `DBOS_SYSTEM_DATABASE_URL` – plain psycopg URL for DBOS internal pool (no `+asyncpg`)

@@ -1,27 +1,19 @@
-"""runtime.agent — minimal agent runner using agentkit SPI."""
+"""runtime.agent — minimal deterministic agent runner."""
 
 from __future__ import annotations
 
 import uuid
-from typing import cast
-
-from agentkit.plugins import load
-from agentkit.spi import Executor
 
 from contracts.base import AgentInput, AgentOutput
 
 
+def _normalize_prompt(prompt: str) -> str:
+    return " ".join(prompt.split())
+
+
 def run_agent(inp: AgentInput) -> AgentOutput:
-    """Run agent with discovered plugins; returns output."""
-    executors = load("agentkit.executors")
-    executor_cls = next(iter(executors.values()), None)
-
+    """Run a deterministic baseline agent with no external runtime dependencies."""
     run_id = str(uuid.uuid4())
-    if executor_cls is not None:
-        executor = cast(type[Executor], executor_cls)()
-        result = executor.run({"prompt": inp.prompt, "run_id": run_id})
-        answer = str(result) if result is not None else f"echo: {inp.prompt}"
-    else:
-        answer = f"echo: {inp.prompt}"
-
-    return AgentOutput(answer=answer, run_id=run_id)
+    normalized = _normalize_prompt(inp.prompt)
+    answer = f"echo: {normalized}" if normalized else "echo: (empty prompt)"
+    return AgentOutput(run_id=run_id, answer=answer)

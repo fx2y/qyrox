@@ -45,6 +45,7 @@ ui-perf:
 	pnpm -C ui perf-check
 
 ui-e2e:
+	pnpm -C ui exec playwright install chromium
 	pnpm -C ui test:e2e
 
 # ── Packaging ─────────────────────────────────────────────────────────────────
@@ -61,12 +62,32 @@ pkg-check:
 
 # ── Template ──────────────────────────────────────────────────────────────────
 template-test:
+	@echo "Preparing git-tracked template source..."
+	rm -rf /tmp/agentkit-tpl-src /tmp/agentkit-tpl-test
+	mkdir -p /tmp/agentkit-tpl-src
+	cp -R packages/template/. /tmp/agentkit-tpl-src
+	cd /tmp/agentkit-tpl-src && git init -q
+	cd /tmp/agentkit-tpl-src && git config user.email "template-src@example.com"
+	cd /tmp/agentkit-tpl-src && git config user.name "template-src"
+	cd /tmp/agentkit-tpl-src && git add .
+	cd /tmp/agentkit-tpl-src && git commit -q -m "template source baseline"
 	@echo "Testing copier template copy..."
-	rm -rf /tmp/agentkit-tpl-test
 	uv run copier copy --defaults --overwrite --trust \
-		packages/template /tmp/agentkit-tpl-test \
+		/tmp/agentkit-tpl-src /tmp/agentkit-tpl-test \
 		-d project_name=test-agent
 	@echo "Template copy: OK"
+	@echo "Testing generated project bootstrap..."
+	cd /tmp/agentkit-tpl-test && uv sync
+	cd /tmp/agentkit-tpl-test && uv run pytest -q
+	@echo "Initializing git metadata required for copier update..."
+	cd /tmp/agentkit-tpl-test && git init -q
+	cd /tmp/agentkit-tpl-test && git config user.email "template-test@example.com"
+	cd /tmp/agentkit-tpl-test && git config user.name "template-test"
+	cd /tmp/agentkit-tpl-test && git add .
+	cd /tmp/agentkit-tpl-test && git commit -q -m "template baseline"
+	@echo "Testing generated project update..."
+	cd /tmp/agentkit-tpl-test && uvx copier update --defaults --trust
+	@echo "Template copy+sync+update: OK"
 
 # ── Release ───────────────────────────────────────────────────────────────────
 release-check: pkg-build pkg-check template-test
