@@ -2,7 +2,6 @@
 import { Badge } from "@/components/ui/badge";
 import { VList } from "@/components/shared/VList";
 import { Empty } from "@/components/shared/Empty";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import type { StepView } from "@/gen/api.schemas";
 
 interface StepListProps {

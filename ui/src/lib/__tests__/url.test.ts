@@ -2,7 +2,7 @@
  * Unit tests: URL state parsers — edge cases for tab/step/mode/cursor.
  */
 import { describe, it, expect } from "vitest";
-import { u, type RunTab } from "@/lib/url";
+import { u } from "@/lib/url";
 
 function sp(params: Record<string, string>): URLSearchParams {
   return new URLSearchParams(params);

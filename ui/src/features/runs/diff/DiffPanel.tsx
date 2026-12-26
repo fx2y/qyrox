@@ -1,5 +1,5 @@
 "use client";
-import { useState, useMemo } from "react";
+import { useMemo } from "react";
 import { diff } from "jsondiffpatch";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Empty } from "@/components/shared/Empty";
@@ -17,8 +17,6 @@ export function DiffPanel({
   labelA = "Baseline",
   labelB = "Current",
 }: DiffPanelProps) {
-  const [view, setView] = useState<"raw">("raw");
-
   const delta = useMemo(() => {
     try {
       return diff(a, b);

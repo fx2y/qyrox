@@ -27,6 +27,7 @@ jobs:
     env:
       DATABASE_URL: postgresql+asyncpg://qyrox:qyrox@localhost:5432/qyrox_test
       DBOS_SYSTEM_DATABASE_URL: postgresql://qyrox:qyrox@localhost:5432/qyrox_dbos
+      MODEL_ID: test
 
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +38,9 @@ jobs:
 
       - name: Install Python deps (workspace)
         run: uv sync --all-packages --frozen
+
+      - name: Install ast-grep
+        run: npm install -g @ast-grep/cli
 
       - name: Bootstrap test databases and migrate schema
         run: |
