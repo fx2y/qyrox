@@ -11,6 +11,7 @@ interface VListProps<T> {
 
 export function VList<T>({ items, rowH, render, className }: VListProps<T>) {
   const parentRef = useRef<HTMLDivElement>(null);
+  // eslint-disable-next-line react-hooks/incompatible-library
   const v = useVirtualizer({
     count: items.length,
     getScrollElement: () => parentRef.current,
