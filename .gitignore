@@ -35,5 +35,5 @@ ui/.turbo/
 ui/coverage/
 
 # Build and runtime outputs
-dist/evidence/
+dist/
 /tmp/

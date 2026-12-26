@@ -26,7 +26,7 @@ jobs:
 
     env:
       DATABASE_URL: postgresql+asyncpg://qyrox:qyrox@localhost:5432/qyrox_test
-      DBOS_DATABASE_URL: postgresql://qyrox:qyrox@localhost:5432/qyrox_test
+      DBOS_SYSTEM_DATABASE_URL: postgresql://qyrox:qyrox@localhost:5432/qyrox_dbos
 
     steps:
       - uses: actions/checkout@v4
@@ -35,8 +35,13 @@ jobs:
         with:
           version: "latest"
 
-      - name: Install Python deps
-        run: uv sync --frozen
+      - name: Install Python deps (workspace)
+        run: uv sync --all-packages --frozen
+
+      - name: Bootstrap test databases and migrate schema
+        run: |
+          uv run python -m scripts.bootstrap_db
+          uv run alembic upgrade head
 
       - name: Format check
         run: uv run ruff format --check .
@@ -62,11 +67,11 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: "latest"
+          version: "10"
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "pnpm"
           cache-dependency-path: ui/pnpm-lock.yaml
 
@@ -102,11 +107,11 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: "latest"
+          version: "10"
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "pnpm"
           cache-dependency-path: ui/pnpm-lock.yaml
 
@@ -120,7 +125,32 @@ jobs:
         run: pnpm build
 
       - name: Run e2e smoke
-        run: CI=1 PLAYWRIGHT_BASE_URL=http://localhost:3000 pnpm test:e2e
+        run: |
+          set -euo pipefail
+          node -e '
+            const http = require("http");
+            http.createServer((req, res) => {
+              res.writeHead(200, {
+                "Content-Type": "application/json",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+                "Access-Control-Allow-Headers": "*",
+              });
+              if (req.method === "OPTIONS") return res.end();
+              res.end(JSON.stringify({ items: [], next_cursor: null }));
+            }).listen(8000, "127.0.0.1");
+          ' &
+          MOCK_PID=$!
+          pnpm start -p 3000 &
+          NEXT_PID=$!
+          trap 'kill "$NEXT_PID" "$MOCK_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/runs >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          CI=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3000 pnpm test:e2e
         env:
           CI: "1"
 
